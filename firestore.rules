@@ -25,28 +25,41 @@ service cloud.firestore {
     }
 
     function isMasterAdminEmail() {
-      return isSignedIn() && request.auth.token.email == 'glprofit.adm@gmail.com';
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'glprofit.adm@gmail.com';
+    }
+
+    function sysUserDocData() {
+      return (isSignedIn() && exists(/databases/$(database)/documents/system_users/$(request.auth.uid))) ?
+        get(/databases/$(database)/documents/system_users/$(request.auth.uid)).data : null;
     }
 
     function userDocData() {
       return (isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))) ?
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data :
-        ((isSignedIn() && exists(/databases/$(database)/documents/system_users/$(request.auth.uid))) ?
-          get(/databases/$(database)/documents/system_users/$(request.auth.uid)).data : null);
+        sysUserDocData();
+    }
+
+    function userRoleFromDoc(d) {
+      return (d != null && 'role' in d && d.role is string) ? d.role :
+        (isSignedIn() && 'role' in request.auth.token ? request.auth.token.role : 'student');
     }
 
     function userRole() {
-      return isMasterAdminEmail() ? 'admin' :
-        (userDocData() != null && 'role' in userDocData() ? userDocData().role :
-          (isSignedIn() && 'role' in request.auth.token ? request.auth.token.role : 'aluno'));
+      return isMasterAdminEmail() ? 'admin' : userRoleFromDoc(userDocData());
+    }
+
+    function userCompanyIdFromDoc(d) {
+      return (d != null && 'companyId' in d && d.companyId is string && d.companyId.size() > 0) ? d.companyId :
+        ((d != null && 'empresaId' in d && d.empresaId is string && d.empresaId.size() > 0) ? d.empresaId :
+          (isSignedIn() && 'companyId' in request.auth.token && request.auth.token.companyId is string ?
+            request.auth.token.companyId : ''));
     }
 
     function userCompanyId() {
-      return isMasterAdminEmail() ? 'matriz-gl-pro-fit' :
-        ((userDocData() != null && 'companyId' in userDocData() && userDocData().companyId is string && userDocData().companyId.size() > 0) ?
-          userDocData().companyId :
-          ((userDocData() != null && 'empresaId' in userDocData() && userDocData().empresaId is string && userDocData().empresaId.size() > 0) ?
-            userDocData().empresaId : 'matriz-gl-pro-fit'));
+      return isMasterAdminEmail() ? 'matriz-gl-pro-fit' : userCompanyIdFromDoc(userDocData());
     }
 
     function isSystemAdmin() {
@@ -64,15 +77,57 @@ service cloud.firestore {
       return isSignedIn() && (isSystemAdmin() || userRole() in allowedRoles);
     }
 
+    function isOwnerOfCompanyData(empData) {
+      return empData != null && (
+        ('authUid' in empData && empData.authUid == request.auth.uid) ||
+        ('email' in request.auth.token &&
+         request.auth.token.email is string &&
+         'email' in empData &&
+         empData.email is string &&
+         empData.email.lower() == request.auth.token.email.lower())
+      );
+    }
+
+    function isCompanyOwnerByEmail(companyId) {
+      return isSignedIn() &&
+        isValidId(companyId) &&
+        exists(/databases/$(database)/documents/empresas_clientes/$(companyId)) &&
+        isOwnerOfCompanyData(get(/databases/$(database)/documents/empresas_clientes/$(companyId)).data);
+    }
+
     function hasValidCompanyId(data) {
       return ('companyId' in data && data.companyId is string && data.companyId.size() > 0 && data.companyId.size() <= 128) ||
              ('empresaId' in data && data.empresaId is string && data.empresaId.size() > 0 && data.empresaId.size() <= 128);
     }
 
+    function matchesTenantWithCid(data, cid) {
+      return cid == 'matriz-gl-pro-fit' ||
+        ('companyId' in data && data.companyId == cid) ||
+        ('empresaId' in data && data.empresaId == cid);
+    }
+
     function matchesUserTenant(data) {
-      return isMatrizUser() ||
-        ('companyId' in data && data.companyId == userCompanyId()) ||
-        ('empresaId' in data && data.empresaId == userCompanyId());
+      return isSystemAdmin() || matchesTenantWithCid(data, userCompanyId());
+    }
+
+    function matchesOptionalTenant(data) {
+      return isSystemAdmin() ||
+        (!('companyId' in data) && !('empresaId' in data)) ||
+        matchesTenantWithCid(data, userCompanyId());
+    }
+
+    function isStudentRoleValue(roleVal) {
+      return roleVal == 'student' || roleVal == 'aluno';
+    }
+
+    function isOwnStudentRecord(data) {
+      return isStudentRoleValue(userRole()) && (
+        ('studentUserId' in data && data.studentUserId == request.auth.uid) ||
+        ('studentId' in data && (
+          data.studentId == request.auth.uid ||
+          (userDocData() != null && 'studentId' in userDocData() && data.studentId == userDocData().studentId)
+        ))
+      );
     }
 
     function isValidUserPayload(data) {
@@ -80,8 +135,139 @@ service cloud.firestore {
         data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
         data.name is string && data.name.size() > 0 && data.name.size() <= 128 &&
         data.email is string && data.email.size() > 0 && data.email.size() <= 128 &&
-        data.role in ['admin', 'gerente', 'treinador', 'recepcao', 'financeiro', 'aluno'] &&
+        data.role in ['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro', 'aluno', 'student'] &&
         data.active is bool;
+    }
+
+    function isValidAuditMetadata(data) {
+      return data.companyId is string && data.companyId.size() > 0 && data.companyId.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64 &&
+        data.createdBy is string && data.createdBy.size() > 0 && data.createdBy.size() <= 128 &&
+        data.updatedBy is string && data.updatedBy.size() > 0 && data.updatedBy.size() <= 128 &&
+        data.ativo is bool;
+    }
+
+    function isValidPlanPayload(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.companyId is string && data.companyId.size() > 0 && data.companyId.size() <= 128 &&
+        (
+          (data.nome is string && data.nome.size() >= 3 && data.nome.size() <= 60) ||
+          (data.name is string && data.name.size() > 0 && data.name.size() <= 128)
+        ) &&
+        (
+          (data.valor is number && data.valor > 0) ||
+          (data.price is number && data.price >= 0)
+        ) &&
+        (!('tipo' in data) || data.tipo in ['diaria', 'mensal', 'trimestral', 'semestral', 'anual', 'avulso']) &&
+        (!('duracaoMeses' in data) || (data.duracaoMeses is number && data.duracaoMeses >= 1 && data.duracaoMeses <= 12)) &&
+        (!('ativo' in data) || data.ativo is bool) &&
+        (!('renovacaoAutomatica' in data) || data.renovacaoAutomatica is bool);
+    }
+
+    function isValidContractTemplatePayload(data) {
+      return isValidAuditMetadata(data) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.titulo is string && data.titulo.size() >= 3 && data.titulo.size() <= 120 &&
+        data.corpo is string && data.corpo.size() > 0 && data.corpo.size() <= 50000 &&
+        data.versao is number && data.versao >= 1 &&
+        (!('planoId' in data) || (data.planoId is string && data.planoId.size() <= 128));
+    }
+
+    function isValidStudentContractPayload(data) {
+      return isValidAuditMetadata(data) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.alunoId is string && data.alunoId.size() > 0 && data.alunoId.size() <= 128 &&
+        data.modeloId is string && data.modeloId.size() > 0 && data.modeloId.size() <= 128 &&
+        data.versaoModelo is number && data.versaoModelo >= 1 &&
+        data.textoGerado is string && data.textoGerado.size() > 0 && data.textoGerado.size() <= 60000 &&
+        data.geradoEm is string && data.geradoEm.size() > 0 && data.geradoEm.size() <= 64 &&
+        data.geradoPor is string && data.geradoPor.size() > 0 && data.geradoPor.size() <= 128;
+    }
+
+    function isValidLocationPayload(data) {
+      return isValidAuditMetadata(data) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 120 &&
+        data.endereco is string && data.endereco.size() > 0 && data.endereco.size() <= 200 &&
+        data.numero is string && data.numero.size() > 0 && data.numero.size() <= 32 &&
+        data.bairro is string && data.bairro.size() > 0 && data.bairro.size() <= 100 &&
+        data.cidade is string && data.cidade.size() > 0 && data.cidade.size() <= 100 &&
+        data.uf is string && data.uf.size() == 2 &&
+        data.cep is string && data.cep.size() >= 8 && data.cep.size() <= 16 &&
+        data.principal is bool &&
+        (!('fotos' in data) || (data.fotos is list && data.fotos.size() <= 5));
+    }
+
+    function isValidGoalPayload(data) {
+      return isValidAuditMetadata(data) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 120 &&
+        data.categoria in ['financeira', 'operacional'] &&
+        data.indicador in ['receita_mensal', 'ticket_medio', 'inadimplencia_maxima', 'novos_alunos', 'taxa_retencao', 'frequencia_media', 'taxa_ocupacao'] &&
+        data.valorAlvo is number && data.valorAlvo > 0 &&
+        data.sentido in ['maior_ou_igual', 'menor_ou_igual'] &&
+        data.periodo in ['mensal', 'trimestral', 'anual'] &&
+        data.mesReferencia is string && data.mesReferencia.size() >= 4 && data.mesReferencia.size() <= 16;
+    }
+
+    function isValidPaymentMethodPayload(data) {
+      return isValidAuditMetadata(data) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 80 &&
+        data.tipo in ['pix', 'cartao_credito', 'cartao_debito', 'dinheiro', 'boleto', 'transferencia', 'link_cartao'] &&
+        data.taxaPercentual is number && data.taxaPercentual >= 0 && data.taxaPercentual <= 100 &&
+        data.diasRecebimento is number && data.diasRecebimento >= 0 &&
+        data.ordem is number &&
+        (data.tipo != 'pix' || (
+          'chavePixTipo' in data && data.chavePixTipo in ['cpf', 'cnpj', 'email', 'telefone', 'aleatoria'] &&
+          'chavePix' in data && data.chavePix is string && data.chavePix.size() > 0 && data.chavePix.size() <= 128
+        )) &&
+        (data.tipo != 'cartao_credito' || (
+          'parcelasMaximas' in data && data.parcelasMaximas is number && data.parcelasMaximas >= 1 && data.parcelasMaximas <= 12
+        ));
+    }
+
+    function isValidModalityPayload(data) {
+      return isValidAuditMetadata(data) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 80 &&
+        data.categoria in ['musculacao', 'lutas', 'natacao', 'pilates', 'funcional', 'spinning', 'futebol_futsal', 'danca', 'outra'] &&
+        data.duracaoPadraoMinutos is number && data.duracaoPadraoMinutos >= 15 && data.duracaoPadraoMinutos <= 240 &&
+        data.capacidadePadrao is number && data.capacidadePadrao >= 1 &&
+        data.cor is string && data.cor.size() > 0 && data.cor.size() <= 16;
+    }
+
+    function isValidServicePayload(data) {
+      return isValidAuditMetadata(data) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 100 &&
+        data.categoria in ['personal', 'avaliacao', 'consulta_nutricional', 'locacao', 'day_use', 'outro'] &&
+        data.precoBase is number && data.precoBase >= 0 &&
+        data.unidadeCobranca in ['sessao', 'pacote', 'mensal', 'unico'] &&
+        data.exigeProfessor is bool &&
+        (data.unidadeCobranca != 'pacote' || ('quantidadePacote' in data && data.quantidadePacote is number && data.quantidadePacote >= 2)) &&
+        (!('comissaoProfessorPercentual' in data) || (data.comissaoProfessorPercentual is number && data.comissaoProfessorPercentual >= 0 && data.comissaoProfessorPercentual <= 100));
+    }
+
+    function isValidExerciseLoadLogPayload(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.studentId is string && data.studentId.size() > 0 && data.studentId.size() <= 128 &&
+        data.exerciseName is string && data.exerciseName.size() > 0 && data.exerciseName.size() <= 128 &&
+        data.weightKg is number && data.weightKg >= 0 && data.weightKg <= 2000 &&
+        data.reps is number && data.reps >= 1 && data.reps <= 500 &&
+        data.estimated1RM is number && data.estimated1RM >= 0 && data.estimated1RM <= 5000 &&
+        data.date is string && data.date.size() > 0 && data.date.size() <= 64 &&
+        (!('studentUserId' in data) || (data.studentUserId is string && data.studentUserId.size() <= 128)) &&
+        (!('source' in data) || data.source in ['treino_do_dia', 'manual']);
+    }
+
+    function isValidAuditLogPayload(data) {
+      return !('password' in data) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.eventType is string && data.eventType.size() > 0 && data.eventType.size() <= 64 &&
+        data.userEmail is string && data.userEmail.size() <= 128 &&
+        data.details is string && data.details.size() <= 1024;
     }
 
     // Connectivity verification probe
@@ -90,24 +276,33 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // 1. Authenticated Users & System Users (Sem campo 'password'; auto-cadastro requer role == 'aluno', consentLgpd == true e companyId válido)
+    // 1. Authenticated Users & System Users (Sem campo 'password'; auto-cadastro requer role 'student'/'aluno', consentLgpd == true e companyId válido)
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (
         request.auth.uid == userId ||
         isSystemAdmin() ||
-        (hasRole(['gerente']) && matchesUserTenant(existing()))
+        (hasRole(['empresa', 'gerente']) && matchesUserTenant(existing()))
       );
       allow list: if isSignedIn() && (
         isSystemAdmin() ||
-        (hasRole(['gerente']) && matchesUserTenant(existing()))
+        (hasRole(['empresa', 'gerente']) && matchesUserTenant(existing()))
       );
       allow create: if isValidId(userId) &&
         !('password' in request.resource.data) &&
         isValidUserPayload(incoming()) && (
           isSystemAdmin() ||
+          (hasRole(['empresa', 'gerente']) && incoming().role != 'admin' && matchesUserTenant(incoming())) ||
+          (isSignedIn() &&
+            incoming().role != 'admin' &&
+            'companyId' in incoming() &&
+            isCompanyOwnerByEmail(incoming().companyId)) ||
           (isSignedIn() &&
             request.auth.uid == userId &&
-            incoming().role == 'aluno' &&
+            incoming().role in ['empresa', 'gerente', 'treinador', 'recepcao', 'financeiro'] &&
+            hasValidCompanyId(incoming())) ||
+          (isSignedIn() &&
+            request.auth.uid == userId &&
+            isStudentRoleValue(incoming().role) &&
             request.resource.data.consentLgpd == true &&
             hasValidCompanyId(incoming()))
         );
@@ -115,33 +310,46 @@ service cloud.firestore {
         !('password' in request.resource.data) &&
         isValidUserPayload(incoming()) && (
           isSystemAdmin() ||
-          (isSignedIn() &&
-            request.auth.uid == userId &&
-            incoming().role == existing().role &&
-            incoming().companyId == existing().companyId &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'avatar', 'lastLogin']))
+          (incoming().role != 'admin' &&
+            (!('role' in existing()) || existing().role != 'admin') &&
+            (!('companyId' in existing()) || existing().companyId == '' || incoming().companyId == existing().companyId) && (
+              (hasRole(['empresa', 'gerente']) && matchesUserTenant(incoming())) ||
+              (isSignedIn() && 'companyId' in incoming() && isCompanyOwnerByEmail(incoming().companyId)) ||
+              (isSignedIn() && request.auth.uid == userId && (!('active' in existing()) || incoming().active == existing().active))
+            ))
         );
-      allow delete: if isSystemAdmin() && isValidId(userId);
+      allow delete: if isValidId(userId) && (
+        isSystemAdmin() ||
+        (hasRole(['empresa', 'gerente']) && existing().role != 'admin' && matchesUserTenant(existing()))
+      );
     }
 
     match /system_users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (
         request.auth.uid == userId ||
         isSystemAdmin() ||
-        (hasRole(['gerente']) && matchesUserTenant(existing()))
+        (hasRole(['empresa', 'gerente']) && matchesUserTenant(existing()))
       );
       allow list: if isSignedIn() && (
         isSystemAdmin() ||
-        (hasRole(['gerente']) && matchesUserTenant(existing()))
+        (hasRole(['empresa', 'gerente']) && matchesUserTenant(existing()))
       );
       allow create: if isValidId(userId) &&
         !('password' in request.resource.data) &&
         isValidUserPayload(incoming()) && (
           isSystemAdmin() ||
-          (hasRole(['gerente']) && incoming().role != 'admin' && matchesUserTenant(incoming())) ||
+          (hasRole(['empresa', 'gerente']) && incoming().role != 'admin' && matchesUserTenant(incoming())) ||
+          (isSignedIn() &&
+            incoming().role != 'admin' &&
+            'companyId' in incoming() &&
+            isCompanyOwnerByEmail(incoming().companyId)) ||
           (isSignedIn() &&
             request.auth.uid == userId &&
-            incoming().role == 'aluno' &&
+            incoming().role in ['empresa', 'gerente', 'treinador', 'recepcao', 'financeiro'] &&
+            hasValidCompanyId(incoming())) ||
+          (isSignedIn() &&
+            request.auth.uid == userId &&
+            isStudentRoleValue(incoming().role) &&
             request.resource.data.consentLgpd == true &&
             hasValidCompanyId(incoming()))
         );
@@ -149,214 +357,696 @@ service cloud.firestore {
         !('password' in request.resource.data) &&
         isValidUserPayload(incoming()) && (
           isSystemAdmin() ||
-          (isSignedIn() &&
-            request.auth.uid == userId &&
-            incoming().role == existing().role &&
-            incoming().companyId == existing().companyId &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'avatar', 'lastLogin']))
+          (incoming().role != 'admin' &&
+            (!('role' in existing()) || existing().role != 'admin') &&
+            (!('companyId' in existing()) || existing().companyId == '' || incoming().companyId == existing().companyId) && (
+              (hasRole(['empresa', 'gerente']) && matchesUserTenant(incoming())) ||
+              (isSignedIn() && 'companyId' in incoming() && isCompanyOwnerByEmail(incoming().companyId)) ||
+              (isSignedIn() && request.auth.uid == userId && (!('active' in existing()) || incoming().active == existing().active))
+            ))
         );
-      allow delete: if isSystemAdmin() && isValidId(userId);
+      allow delete: if isValidId(userId) && (
+        isSystemAdmin() ||
+        (hasRole(['empresa', 'gerente']) && existing().role != 'admin' && matchesUserTenant(existing()))
+      );
     }
 
-    // 2. Empresas Clientes (B2B SaaS - Acesso Restrito a Administradores e leitura/vínculo da própria empresa)
+    // 2. Empresas Clientes (B2B SaaS - Criação pelo ADM Master ou auto-sincronização inicial da própria empresa autenticada)
     match /empresas_clientes/{empresaId} {
-      allow read: if isValidId(empresaId) && (
+      allow get: if isValidId(empresaId);
+      allow list: if isSignedIn() && (
         userRole() == "admin" ||
         isSystemAdmin() ||
-        (isSignedIn() && (
-          (hasRole(['gerente', 'recepcao', 'financeiro', 'treinador']) && (isMatrizUser() || userCompanyId() == empresaId)) ||
-          existing().email == request.auth.token.email
-        ))
+        ('email' in request.auth.token &&
+          request.auth.token.email is string &&
+          'email' in existing() &&
+          existing().email is string &&
+          existing().email.lower() == request.auth.token.email.lower()) ||
+        (hasRole(['empresa', 'gerente', 'recepcao', 'financeiro', 'treinador']) && (isMatrizUser() || existing().id == userCompanyId()))
       );
-      allow create, delete: if isSystemAdmin() && isValidId(empresaId);
+      allow create: if isValidId(empresaId) && (
+        isSystemAdmin() ||
+        (isSignedIn() &&
+          incoming().id == empresaId &&
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          'email' in incoming() &&
+          incoming().email is string &&
+          incoming().email.lower() == request.auth.token.email.lower())
+      );
+      allow delete: if isSystemAdmin() && isValidId(empresaId);
       allow update: if isValidId(empresaId) && (
         isSystemAdmin() ||
         (isSignedIn() && (
-          existing().email == request.auth.token.email ||
-          userCompanyId() == empresaId
-        ) && incoming().diff(existing()).affectedKeys().hasOnly(['linkedStudents', 'linkedStudentIds']))
+          ('email' in request.auth.token &&
+            request.auth.token.email is string &&
+            'email' in existing() &&
+            existing().email is string &&
+            existing().email.lower() == request.auth.token.email.lower()) ||
+          (hasRole(['empresa', 'gerente']) && userCompanyId() == empresaId)
+        ) && incoming().status == existing().status &&
+          incoming().id == existing().id &&
+          incoming().email == existing().email &&
+          incoming().planName == existing().planName &&
+          incoming().monthlyValue == existing().monthlyValue &&
+          incoming().maxUsers == existing().maxUsers &&
+          incoming().dueDate == existing().dueDate &&
+          incoming().allowedModules == existing().allowedModules &&
+          (!('authUid' in incoming()) || incoming().authUid == request.auth.uid || ('authUid' in existing() && incoming().authUid == existing().authUid)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'authUid',
+            'linkedStudents',
+            'linkedStudentIds',
+            'logoUrl',
+            'name',
+            'ownerName',
+            'cnpj',
+            'phone',
+            'address',
+            'city',
+            'state',
+            'pixKey',
+            'welcomeMessage',
+            'notes'
+          ]))
       );
     }
 
     // 2b. Links de Convite de Cadastro por Empresa e Vínculos Automáticos Empresa-Aluno
     match /student_invites/{inviteId} {
       allow get: if isValidId(inviteId);
-      allow list: if isSignedIn() && hasRole(['admin', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(existing());
-      allow create: if hasRole(['admin', 'gerente', 'recepcao', 'treinador', 'financeiro']) &&
+      allow list: if isSignedIn() && hasRole(['admin', 'empresa', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'recepcao', 'treinador', 'financeiro']) &&
         isValidId(inviteId) &&
         hasValidCompanyId(incoming()) &&
         matchesUserTenant(incoming());
       allow update: if isValidId(inviteId) && (
-        (hasRole(['admin', 'gerente', 'recepcao']) && matchesUserTenant(existing())) ||
+        (hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && matchesUserTenant(existing())) ||
         (isSignedIn() &&
          existing().status == 'pendente' &&
          incoming().status == 'concluido' &&
          incoming().registeredUserId == request.auth.uid &&
          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'registeredUserId', 'registeredStudentId', 'registeredEmail', 'completedAt']))
       );
-      allow delete: if hasRole(['admin', 'gerente']) && isValidId(inviteId) && matchesUserTenant(existing());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente']) && isValidId(inviteId) && matchesUserTenant(existing());
     }
 
     match /company_student_links/{linkId} {
       allow get: if isValidId(linkId) && isSignedIn() && (
-        (hasRole(['admin', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(existing())) ||
+        (hasRole(['admin', 'empresa', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(existing())) ||
         existing().userId == request.auth.uid
       );
       allow list: if isSignedIn() && (
-        (hasRole(['admin', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(existing())) ||
+        (hasRole(['admin', 'empresa', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(existing())) ||
         existing().userId == request.auth.uid
       );
       allow create: if isSignedIn() && isValidId(linkId) && hasValidCompanyId(incoming()) && (
-        (hasRole(['admin', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(incoming())) ||
+        (hasRole(['admin', 'empresa', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(incoming())) ||
         (incoming().userId == request.auth.uid && incoming().email == request.auth.token.email)
       );
-      allow update, delete: if hasRole(['admin', 'gerente']) && isValidId(linkId) && matchesUserTenant(existing());
+      allow update, delete: if hasRole(['admin', 'empresa', 'gerente']) && isValidId(linkId) && matchesUserTenant(existing());
     }
 
     // 3. Students (Exige consentLgpd == true e companyId na criação; isolamento estrito por tenant e UID)
     match /students/{studentId} {
       allow get: if isValidId(studentId) && (
-        (hasRole(['admin', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(existing())) ||
-        (isSignedIn() && existing().registeredUserId == request.auth.uid)
+        (hasRole(['admin', 'empresa', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(existing())) ||
+        (isSignedIn() && (existing().registeredUserId == request.auth.uid || existing().email == request.auth.token.email))
       );
       allow list: if isSignedIn() && (
-        (hasRole(['admin', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(existing())) ||
-        existing().registeredUserId == request.auth.uid
+        (hasRole(['admin', 'empresa', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesUserTenant(existing())) ||
+        existing().registeredUserId == request.auth.uid ||
+        existing().email == request.auth.token.email
       );
       allow create: if isValidId(studentId) &&
         !('password' in request.resource.data) &&
         request.resource.data.consentLgpd == true &&
         hasValidCompanyId(incoming()) &&
         incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 128 && (
-          (hasRole(['admin', 'gerente', 'recepcao']) && matchesUserTenant(incoming())) ||
+          (hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && matchesUserTenant(incoming())) ||
           (isSignedIn() && incoming().registeredUserId == request.auth.uid)
         );
       allow update: if isValidId(studentId) &&
         !('password' in request.resource.data) &&
-        hasRole(['admin', 'gerente', 'recepcao', 'treinador']) &&
+        hasRole(['admin', 'empresa', 'gerente', 'recepcao', 'treinador']) &&
         matchesUserTenant(existing()) &&
         (isSystemAdmin() || incoming().companyId == existing().companyId);
-      allow delete: if isSystemAdmin() && isValidId(studentId);
+      allow delete: if isValidId(studentId) && (
+        isSystemAdmin() ||
+        (hasRole(['empresa', 'gerente']) && matchesUserTenant(existing()))
+      );
     }
 
-    // 4. Health & Medical Data (Restrito a Admin, Gerente, Treinador e Financeiro conforme política)
+    // 4. Health & Medical Data (Restrito estritamente a Admin, Empresa, Gerente e Treinador; financeiro e recepção bloqueados por LGPD)
     match /workouts/{workoutId} {
-      allow read, write: if isSignedIn() && userRole() in ["admin", "gerente", "treinador", "financeiro"] && isValidId(workoutId);
+      allow get: if isSignedIn() && isValidId(workoutId) && (
+        (hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing())) ||
+        (isStudentRoleValue(userRole()) && (existing().studentUserId == request.auth.uid || matchesUserTenant(existing())))
+      );
+      allow list: if isSignedIn() && (
+        (hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing())) ||
+        (isStudentRoleValue(userRole()) && (existing().studentUserId == request.auth.uid || matchesUserTenant(existing())))
+      );
+      allow create: if isSignedIn() && isValidId(workoutId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'treinador']) &&
+        matchesOptionalTenant(incoming());
+      allow update: if isSignedIn() && isValidId(workoutId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'treinador']) &&
+        matchesOptionalTenant(existing()) &&
+        matchesOptionalTenant(incoming());
+      allow delete: if isSignedIn() && isValidId(workoutId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'treinador']) &&
+        matchesOptionalTenant(existing());
     }
     match /physical_assessments/{assessmentId} {
-      allow read, write: if isSignedIn() && userRole() in ["admin", "gerente", "treinador", "financeiro"] && isValidId(assessmentId);
+      allow get: if isSignedIn() && isValidId(assessmentId) && (
+        (userRole() in ["admin", "empresa", "gerente", "treinador"] && matchesOptionalTenant(existing())) ||
+        (isOwnStudentRecord(existing()) && matchesOptionalTenant(existing()))
+      );
+      allow list: if isSignedIn() && (
+        (userRole() in ["admin", "empresa", "gerente", "treinador"] && matchesOptionalTenant(existing())) ||
+        (isOwnStudentRecord(existing()) && matchesOptionalTenant(existing()))
+      );
+      allow create: if isSignedIn() && isValidId(assessmentId) &&
+        userRole() in ["admin", "empresa", "gerente", "treinador"] &&
+        matchesOptionalTenant(incoming());
+      allow update: if isSignedIn() && isValidId(assessmentId) &&
+        userRole() in ["admin", "empresa", "gerente", "treinador"] &&
+        matchesOptionalTenant(existing()) &&
+        matchesOptionalTenant(incoming());
+      allow delete: if isSignedIn() && isValidId(assessmentId) &&
+        userRole() in ["admin", "empresa", "gerente", "treinador"] &&
+        matchesOptionalTenant(existing());
+    }
+    match /assessment_sub_records/{recordId} {
+      allow get: if isSignedIn() && isValidId(recordId) && (
+        (hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing())) ||
+        (isOwnStudentRecord(existing()) && matchesOptionalTenant(existing()))
+      );
+      allow list: if isSignedIn() && (
+        (hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing())) ||
+        (isOwnStudentRecord(existing()) && matchesOptionalTenant(existing()))
+      );
+      allow create: if isSignedIn() && isValidId(recordId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'treinador']) &&
+        matchesOptionalTenant(incoming());
+      allow update: if isSignedIn() && isValidId(recordId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'treinador']) &&
+        matchesOptionalTenant(existing()) &&
+        matchesOptionalTenant(incoming());
+      allow delete: if isSignedIn() && isValidId(recordId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'treinador']) &&
+        matchesOptionalTenant(existing());
     }
     match /wellness_checkins/{checkinId} {
-      allow read, write: if isSignedIn() && userRole() in ["admin", "gerente", "treinador", "financeiro"] && isValidId(checkinId);
+      allow get: if isSignedIn() && isValidId(checkinId) && (
+        (userRole() in ["admin", "empresa", "gerente", "treinador"] && matchesOptionalTenant(existing())) ||
+        (isOwnStudentRecord(existing()) && matchesOptionalTenant(existing()))
+      );
+      allow list: if isSignedIn() && (
+        (userRole() in ["admin", "empresa", "gerente", "treinador"] && matchesOptionalTenant(existing())) ||
+        (isOwnStudentRecord(existing()) && matchesOptionalTenant(existing()))
+      );
+      allow create: if isSignedIn() && isValidId(checkinId) && (
+        (userRole() in ["admin", "empresa", "gerente", "treinador"] && matchesOptionalTenant(incoming())) ||
+        (isOwnStudentRecord(incoming()) && matchesOptionalTenant(incoming()))
+      );
+      allow update: if isSignedIn() && isValidId(checkinId) &&
+        matchesOptionalTenant(existing()) &&
+        matchesOptionalTenant(incoming()) && (
+          userRole() in ["admin", "empresa", "gerente", "treinador"] ||
+          (isOwnStudentRecord(existing()) && isOwnStudentRecord(incoming()))
+        );
+      allow delete: if isSignedIn() && isValidId(checkinId) &&
+        userRole() in ["admin", "empresa", "gerente", "treinador"] &&
+        matchesOptionalTenant(existing());
+    }
+    match /elenco_groups/{groupId} {
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(groupId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(groupId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(groupId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(groupId) && matchesOptionalTenant(existing());
     }
     match /nutrition_plans/{planId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'treinador']) && isValidId(planId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(planId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(planId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(planId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(planId) && matchesOptionalTenant(existing());
     }
     match /exercise_load_logs/{logId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'treinador']) && isValidId(logId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(logId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(logId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(logId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(logId) && matchesOptionalTenant(existing());
     }
     match /exercise_load_history/{logId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'treinador']) && isValidId(logId);
+      allow get: if isSignedIn() && isValidId(logId) && (
+        (hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing())) ||
+        (isStudentRoleValue(userRole()) && (
+          existing().studentUserId == request.auth.uid ||
+          (userDocData() != null && 'studentId' in userDocData() && existing().studentId == userDocData().studentId)
+        ))
+      );
+      allow list: if isSignedIn() && (
+        (hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing())) ||
+        (isStudentRoleValue(userRole()) && (
+          existing().studentUserId == request.auth.uid ||
+          (userDocData() != null && 'studentId' in userDocData() && existing().studentId == userDocData().studentId)
+        ))
+      );
+      allow create: if isSignedIn() && isValidId(logId) &&
+        isValidExerciseLoadLogPayload(incoming()) && (
+          (hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(incoming())) ||
+          (isStudentRoleValue(userRole()) &&
+            incoming().studentUserId == request.auth.uid &&
+            matchesOptionalTenant(incoming()))
+        );
+      allow update: if isSignedIn() && isValidId(logId) &&
+        isValidExerciseLoadLogPayload(incoming()) && (
+          (hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming())) ||
+          (isStudentRoleValue(userRole()) &&
+            existing().studentUserId == request.auth.uid &&
+            incoming().studentUserId == request.auth.uid &&
+            matchesOptionalTenant(incoming()))
+        );
+      allow delete: if isValidId(logId) && (
+        isSystemAdmin() ||
+        (hasRole(['empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing()))
+      );
     }
 
-    // 5. Financial Data (Admin, Gerente e Financeiro; Recepção cria vendas/comandas sem alterar histórico)
+    // 5. Financial Data (Admin, Empresa, Gerente e Financeiro; Recepção cria vendas/comandas; Aluno lê apenas as próprias faturas)
     match /financial_transactions/{txId} {
-      allow read: if hasRole(['admin', 'gerente', 'financeiro']);
-      allow create: if hasRole(['admin', 'gerente', 'financeiro', 'recepcao']) && isValidId(txId);
-      allow update, delete: if hasRole(['admin', 'gerente', 'financeiro']) && isValidId(txId);
+      allow get: if isValidId(txId) && (
+        (hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && matchesOptionalTenant(existing())) ||
+        (isStudentRoleValue(userRole()) && matchesOptionalTenant(existing()) && (
+          existing().studentUserId == request.auth.uid ||
+          (userDocData() != null && 'studentId' in userDocData() && existing().studentId == userDocData().studentId)
+        ))
+      );
+      allow list: if (
+        (hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && matchesOptionalTenant(existing())) ||
+        (isStudentRoleValue(userRole()) && matchesOptionalTenant(existing()) && (
+          existing().studentUserId == request.auth.uid ||
+          (userDocData() != null && 'studentId' in userDocData() && existing().studentId == userDocData().studentId)
+        ))
+      );
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'financeiro', 'recepcao']) && isValidId(txId) && matchesOptionalTenant(incoming());
+      allow update, delete: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(txId) && matchesOptionalTenant(existing());
     }
     match /pay_recurring/{chargeId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'financeiro']) && isValidId(chargeId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(chargeId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(chargeId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(chargeId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(chargeId) && matchesOptionalTenant(existing());
     }
     match /recurring_charges/{chargeId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'financeiro']) && isValidId(chargeId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(chargeId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(chargeId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(chargeId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(chargeId) && matchesOptionalTenant(existing());
     }
     match /payment_links/{linkId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'financeiro']) && isValidId(linkId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(linkId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(linkId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(linkId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(linkId) && matchesOptionalTenant(existing());
     }
     match /comandas/{comandaId} {
-      allow read: if hasRole(['admin', 'gerente', 'financeiro', 'recepcao']);
-      allow create, update: if hasRole(['admin', 'gerente', 'financeiro', 'recepcao']) && isValidId(comandaId);
-      allow delete: if hasRole(['admin', 'gerente', 'financeiro']) && isValidId(comandaId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'financeiro', 'recepcao']) && isValidId(comandaId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'financeiro', 'recepcao']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'financeiro', 'recepcao']) && isValidId(comandaId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'financeiro', 'recepcao']) && isValidId(comandaId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(comandaId) && matchesOptionalTenant(existing());
     }
     match /products/{productId} {
-      allow read: if hasRole(['admin', 'gerente', 'financeiro', 'recepcao']);
-      allow create, update, delete: if hasRole(['admin', 'gerente', 'financeiro']) && isValidId(productId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'financeiro', 'recepcao']) && isValidId(productId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'financeiro', 'recepcao']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(productId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(productId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(productId) && matchesOptionalTenant(existing());
     }
     match /stock_movements/{movementId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'financeiro']) && isValidId(movementId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(movementId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(movementId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(movementId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(movementId) && matchesOptionalTenant(existing());
     }
     match /suppliers/{supplierId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'financeiro']) && isValidId(supplierId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(supplierId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(supplierId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(supplierId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(supplierId) && matchesOptionalTenant(existing());
     }
 
-    // 6. Operational & Operational Management
+    // 6. Operational Management & Cadastros da Empresa (v4.0.15)
     match /plans/{planId} {
-      allow read: if isSignedIn();
-      allow write: if hasRole(['admin', 'gerente', 'financeiro']) && isValidId(planId);
+      allow get: if isSignedIn() && isValidId(planId) && matchesUserTenant(existing());
+      allow list: if isSignedIn() && matchesUserTenant(existing());
+      allow create: if isValidId(planId) &&
+        hasRole(['admin', 'empresa', 'gerente']) &&
+        hasValidCompanyId(incoming()) &&
+        matchesUserTenant(incoming()) &&
+        isValidPlanPayload(incoming());
+      allow update: if isValidId(planId) &&
+        hasRole(['admin', 'empresa', 'gerente']) &&
+        matchesUserTenant(existing()) &&
+        matchesUserTenant(incoming()) &&
+        isValidPlanPayload(incoming()) &&
+        (isSystemAdmin() || !('companyId' in existing()) || incoming().companyId == existing().companyId);
+      allow delete: if false;
+    }
+    match /contract_templates/{templateId} {
+      allow get: if isSignedIn() && isValidId(templateId) && matchesUserTenant(existing());
+      allow list: if isSignedIn() && matchesUserTenant(existing());
+      allow create: if isValidId(templateId) &&
+        hasRole(['admin', 'empresa', 'gerente']) &&
+        hasValidCompanyId(incoming()) &&
+        matchesUserTenant(incoming()) &&
+        isValidContractTemplatePayload(incoming());
+      allow update: if isValidId(templateId) &&
+        hasRole(['admin', 'empresa', 'gerente']) &&
+        matchesUserTenant(existing()) &&
+        matchesUserTenant(incoming()) &&
+        isValidContractTemplatePayload(incoming()) &&
+        (isSystemAdmin() || incoming().companyId == existing().companyId);
+      allow delete: if false;
+    }
+    match /student_contracts/{contractId} {
+      allow get: if isSignedIn() && isValidId(contractId) && matchesUserTenant(existing());
+      allow list: if isSignedIn() && matchesUserTenant(existing());
+      allow create: if isValidId(contractId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'recepcao']) &&
+        hasValidCompanyId(incoming()) &&
+        matchesUserTenant(incoming()) &&
+        isValidStudentContractPayload(incoming());
+      allow update, delete: if false;
+    }
+    match /locations/{locationId} {
+      allow get: if isSignedIn() && isValidId(locationId) && matchesUserTenant(existing());
+      allow list: if isSignedIn() && matchesUserTenant(existing());
+      allow create: if isValidId(locationId) &&
+        hasRole(['admin', 'empresa', 'gerente']) &&
+        hasValidCompanyId(incoming()) &&
+        matchesUserTenant(incoming()) &&
+        isValidLocationPayload(incoming());
+      allow update: if isValidId(locationId) &&
+        hasRole(['admin', 'empresa', 'gerente']) &&
+        matchesUserTenant(existing()) &&
+        matchesUserTenant(incoming()) &&
+        isValidLocationPayload(incoming()) &&
+        (isSystemAdmin() || incoming().companyId == existing().companyId);
+      allow delete: if false;
+    }
+    match /goals/{goalId} {
+      allow get: if isSignedIn() && isValidId(goalId) && matchesUserTenant(existing());
+      allow list: if isSignedIn() && matchesUserTenant(existing());
+      allow create: if isValidId(goalId) &&
+        hasRole(['admin', 'empresa', 'gerente']) &&
+        hasValidCompanyId(incoming()) &&
+        matchesUserTenant(incoming()) &&
+        isValidGoalPayload(incoming());
+      allow update: if isValidId(goalId) &&
+        hasRole(['admin', 'empresa', 'gerente']) &&
+        matchesUserTenant(existing()) &&
+        matchesUserTenant(incoming()) &&
+        isValidGoalPayload(incoming()) &&
+        (isSystemAdmin() || incoming().companyId == existing().companyId);
+      allow delete: if false;
+    }
+    match /payment_methods/{methodId} {
+      allow get: if isSignedIn() && isValidId(methodId) && matchesUserTenant(existing());
+      allow list: if isSignedIn() && matchesUserTenant(existing());
+      allow create: if isValidId(methodId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'financeiro']) &&
+        hasValidCompanyId(incoming()) &&
+        matchesUserTenant(incoming()) &&
+        isValidPaymentMethodPayload(incoming());
+      allow update: if isValidId(methodId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'financeiro']) &&
+        matchesUserTenant(existing()) &&
+        matchesUserTenant(incoming()) &&
+        isValidPaymentMethodPayload(incoming()) &&
+        (isSystemAdmin() || incoming().companyId == existing().companyId);
+      allow delete: if false;
+    }
+    match /modalities/{modalityId} {
+      allow get: if isSignedIn() && isValidId(modalityId) && matchesUserTenant(existing());
+      allow list: if isSignedIn() && matchesUserTenant(existing());
+      allow create: if isValidId(modalityId) &&
+        hasRole(['admin', 'empresa', 'gerente']) &&
+        hasValidCompanyId(incoming()) &&
+        matchesUserTenant(incoming()) &&
+        isValidModalityPayload(incoming());
+      allow update: if isValidId(modalityId) &&
+        hasRole(['admin', 'empresa', 'gerente']) &&
+        matchesUserTenant(existing()) &&
+        matchesUserTenant(incoming()) &&
+        isValidModalityPayload(incoming()) &&
+        (isSystemAdmin() || incoming().companyId == existing().companyId);
+      allow delete: if false;
+    }
+    match /services/{serviceId} {
+      allow get: if isSignedIn() && isValidId(serviceId) && matchesUserTenant(existing());
+      allow list: if isSignedIn() && matchesUserTenant(existing());
+      allow create: if isValidId(serviceId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'financeiro']) &&
+        hasValidCompanyId(incoming()) &&
+        matchesUserTenant(incoming()) &&
+        isValidServicePayload(incoming());
+      allow update: if isValidId(serviceId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'financeiro']) &&
+        matchesUserTenant(existing()) &&
+        matchesUserTenant(incoming()) &&
+        isValidServicePayload(incoming()) &&
+        (isSystemAdmin() || incoming().companyId == existing().companyId);
+      allow delete: if false;
     }
     match /additional_services/{serviceId} {
-      allow read: if isSignedIn();
-      allow write: if hasRole(['admin', 'gerente', 'financeiro']) && isValidId(serviceId);
+      allow get: if isSignedIn() && isValidId(serviceId) && matchesOptionalTenant(existing());
+      allow list: if isSignedIn() && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(serviceId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(serviceId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'financeiro']) && isValidId(serviceId) && matchesOptionalTenant(existing());
     }
     match /classes/{classId} {
-      allow read: if isSignedIn();
-      allow write: if hasRole(['admin', 'gerente', 'treinador', 'recepcao']) && isValidId(classId);
+      allow get: if isSignedIn() && isValidId(classId) && matchesOptionalTenant(existing());
+      allow list: if isSignedIn() && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao']) && isValidId(classId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao']) && isValidId(classId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao']) && isValidId(classId) && matchesOptionalTenant(existing());
     }
     match /crm_activities/{activityId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'recepcao']) && isValidId(activityId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(activityId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(activityId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(activityId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(activityId) && matchesOptionalTenant(existing());
     }
     match /leads/{leadId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'recepcao']) && isValidId(leadId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(leadId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(leadId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(leadId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(leadId) && matchesOptionalTenant(existing());
     }
     match /crm_automations/{automationId} {
-      allow read, write: if hasRole(['admin', 'gerente']) && isValidId(automationId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente']) && isValidId(automationId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente']) && isValidId(automationId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente']) && isValidId(automationId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente']) && isValidId(automationId) && matchesOptionalTenant(existing());
     }
     match /satisfaction_surveys/{surveyId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'recepcao']) && isValidId(surveyId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(surveyId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(surveyId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(surveyId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(surveyId) && matchesOptionalTenant(existing());
     }
     match /calendar_events/{eventId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'treinador', 'recepcao']) && isValidId(eventId);
+      allow get: if isSignedIn() && isValidId(eventId) && matchesOptionalTenant(existing());
+      allow list: if isSignedIn() && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao']) && isValidId(eventId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao']) && isValidId(eventId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao']) && isValidId(eventId) && matchesOptionalTenant(existing());
     }
     match /team_tasks/{taskId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'treinador', 'recepcao', 'financeiro']) && isValidId(taskId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro']) && isValidId(taskId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro']) && isValidId(taskId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro']) && isValidId(taskId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro']) && isValidId(taskId) && matchesOptionalTenant(existing());
+    }
+    match /professor_commitments/{commitmentId} {
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro']) && isValidId(commitmentId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro']) && isValidId(commitmentId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro']) && isValidId(commitmentId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'recepcao', 'financeiro']) && isValidId(commitmentId) && matchesOptionalTenant(existing());
     }
     match /whatsapp_chats/{chatId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'recepcao']) && isValidId(chatId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(chatId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(chatId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(chatId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(chatId) && matchesOptionalTenant(existing());
     }
     match /whatsapp_messages/{msgId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'recepcao']) && isValidId(msgId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(msgId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(msgId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(msgId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'recepcao']) && isValidId(msgId) && matchesOptionalTenant(existing());
     }
     match /exercises_catalog/{exId} {
       allow read: if isSignedIn();
-      allow write: if hasRole(['admin', 'gerente', 'treinador']) && isValidId(exId);
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(exId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(exId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(exId) && matchesOptionalTenant(existing());
     }
     match /lesson_plans/{planId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'treinador']) && isValidId(planId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(planId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(planId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(planId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador']) && isValidId(planId) && matchesOptionalTenant(existing());
     }
     match /folha_teachers/{docId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'treinador', 'financeiro']) && isValidId(docId);
+      allow get: if isValidId(docId) && (
+        (hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && matchesOptionalTenant(existing())) ||
+        (isSignedIn() && request.auth.uid == docId)
+      );
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if isValidId(docId) && (
+        (hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && matchesOptionalTenant(incoming())) ||
+        ('companyId' in incoming() && isCompanyOwnerByEmail(incoming().companyId)) ||
+        (isSignedIn() && request.auth.uid == docId && hasValidCompanyId(incoming()))
+      );
+      allow update: if isValidId(docId) &&
+        (!('companyId' in existing()) || existing().companyId == '' || existing().companyId == incoming().companyId) && (
+          (hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && matchesOptionalTenant(incoming())) ||
+          ('companyId' in incoming() && isCompanyOwnerByEmail(incoming().companyId)) ||
+          (isSignedIn() && request.auth.uid == docId && hasValidCompanyId(incoming()))
+        );
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing());
     }
     match /folha_turmas/{docId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'treinador', 'financeiro']) && isValidId(docId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing());
+    }
+    match /folha_eventos/{docId} {
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing());
     }
     match /folha_records/{docId} {
-      allow read, write: if hasRole(['admin', 'gerente', 'treinador', 'financeiro']) && isValidId(docId);
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing());
+    }
+    match /folha_ponto/{docId} {
+      allow get: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing());
+      allow list: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(incoming());
+      allow update: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing()) && matchesOptionalTenant(incoming());
+      allow delete: if hasRole(['admin', 'empresa', 'gerente', 'treinador', 'financeiro']) && isValidId(docId) && matchesOptionalTenant(existing());
     }
     match /tab_settings/{tabId} {
       allow read: if isSignedIn();
       allow write: if isSystemAdmin() && isValidId(tabId);
     }
     match /system_settings/{settingId} {
-      allow read: if isSignedIn();
-      allow write: if (isSystemAdmin() || (settingId == 'pay_pix_config' && hasRole(['admin', 'gerente', 'financeiro']))) && isValidId(settingId);
+      allow list: if isSystemAdmin();
+      allow get: if isValidId(settingId) && (
+        isSystemAdmin() ||
+        (isSignedIn() && (
+          settingId == 'general' ||
+          settingId == 'nutricao_notify_' + request.auth.uid ||
+          settingId == userCompanyId() ||
+          settingId == 'wellness_thresholds_' + userCompanyId() ||
+          settingId == 'pay_pix_config_' + userCompanyId() ||
+          (isMatrizUser() && settingId == 'pay_pix_config')
+        ))
+      );
+      allow write: if isValidId(settingId) && (
+        isSystemAdmin() ||
+        (isSignedIn() && settingId == 'nutricao_notify_' + request.auth.uid) ||
+        (hasRole(['empresa', 'gerente', 'treinador', 'financeiro']) && (
+          settingId == userCompanyId() ||
+          settingId == 'wellness_thresholds_' + userCompanyId() ||
+          settingId == 'pay_pix_config_' + userCompanyId() ||
+          (isMatrizUser() && settingId == 'pay_pix_config')
+        ))
+      );
+    }
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() && hasRole(['admin', 'empresa', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesOptionalTenant(existing());
+      allow create, update: if isSignedIn() && isValidId(notificationId) && hasRole(['admin', 'empresa', 'gerente', 'recepcao', 'treinador', 'financeiro']) && matchesOptionalTenant(incoming());
+      allow delete: if isValidId(notificationId) && (
+        isSystemAdmin() ||
+        (hasRole(['empresa', 'gerente']) && matchesOptionalTenant(existing()))
+      );
+    }
+    match /student_evaluations/{evaluationId} {
+      allow read: if isSignedIn() && (
+        (hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing())) ||
+        (isStudentRoleValue(userRole()) && existing().studentId == request.auth.uid)
+      );
+      allow create, update: if isSignedIn() && isValidId(evaluationId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'treinador']) &&
+        matchesOptionalTenant(incoming());
+      allow delete: if isValidId(evaluationId) && (
+        isSystemAdmin() ||
+        (hasRole(['empresa', 'gerente']) && matchesOptionalTenant(existing()))
+      );
+    }
+    match /student_diet_plans/{planId} {
+      allow read: if isSignedIn() && (
+        (hasRole(['admin', 'empresa', 'gerente', 'treinador']) && matchesOptionalTenant(existing())) ||
+        (isStudentRoleValue(userRole()) && existing().studentId == request.auth.uid)
+      );
+      allow create, update: if isSignedIn() && isValidId(planId) &&
+        hasRole(['admin', 'empresa', 'gerente', 'treinador']) &&
+        matchesOptionalTenant(incoming());
+      allow delete: if isValidId(planId) && (
+        isSystemAdmin() ||
+        (hasRole(['empresa', 'gerente']) && matchesOptionalTenant(existing()))
+      );
+    }
+    match /partner_school_licenses/{licenseId} {
+      allow read: if isSignedIn() && (
+        isSystemAdmin() ||
+        (hasRole(['empresa', 'gerente']) && existing().email == request.auth.token.email)
+      );
+      allow create, update, delete: if isSystemAdmin() && isValidId(licenseId);
     }
 
-    // 7. Security Audit Logs (Leitura Restrita a Admin; criação exige usuário autenticado ou falha registrada sem alteração)
+    // 7. Security Audit Logs (Leitura Restrita a Admin; criação exige usuário autenticado e payload válido)
     match /security_audit_logs/{logId} {
       allow read: if isSystemAdmin();
-      allow create: if isSignedIn() && isValidId(logId);
+      allow create: if isSignedIn() && isValidId(logId) && isValidAuditLogPayload(incoming());
       allow update, delete: if false;
+    }
+
+    // 8. Rate Limit de IA (Leitura/escrita exclusivamente server-side via Admin SDK)
+    match /ai_usage/{uid} {
+      allow read, write: if false;
     }
   }
 }

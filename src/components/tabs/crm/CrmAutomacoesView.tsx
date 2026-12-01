@@ -92,7 +92,16 @@ export const CrmAutomacoesView: React.FC<CrmAutomacoesViewProps> = ({
             <span className="text-xs font-medium">Taxa Média de Abertura</span>
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
           </div>
-          <div className="text-xl font-bold text-emerald-600">97.8%</div>
+          <div className="text-xl font-bold text-emerald-600">
+            {automations.length > 0
+              ? `${(
+                  automations.reduce(
+                    (acc, a) => acc + (parseFloat(String(a.openRate).replace('%', '')) || 0),
+                    0
+                  ) / automations.length
+                ).toFixed(1)}%`
+              : '0.0%'}
+          </div>
           <span className="text-2xs text-slate-500">API Oficial Meta Cloud</span>
         </div>
 
@@ -101,7 +110,16 @@ export const CrmAutomacoesView: React.FC<CrmAutomacoesViewProps> = ({
             <span className="text-xs font-medium">Conversão Atribuída</span>
             <TrendingUp className="h-4 w-4 text-purple-600" />
           </div>
-          <div className="text-xl font-bold text-purple-600">46.2%</div>
+          <div className="text-xl font-bold text-purple-600">
+            {automations.length > 0
+              ? `${(
+                  automations.reduce(
+                    (acc, a) => acc + (parseFloat(String(a.conversionRate).replace('%', '')) || 0),
+                    0
+                  ) / automations.length
+                ).toFixed(1)}%`
+              : '0.0%'}
+          </div>
           <span className="text-2xs text-slate-500">Leads convertidos após gatilho</span>
         </div>
       </div>
@@ -128,6 +146,14 @@ export const CrmAutomacoesView: React.FC<CrmAutomacoesViewProps> = ({
       </div>
 
       {/* Automations Grid */}
+      {automations.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center">
+          <p className="text-sm font-semibold text-slate-700">Nenhuma automação configurada ainda</p>
+          <p className="text-xs text-slate-500 mt-1">
+            Crie seu primeiro fluxo automático clicando em "Criar Nova Automação".
+          </p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {automations.map((auto) => (
           <div
@@ -227,6 +253,7 @@ export const CrmAutomacoesView: React.FC<CrmAutomacoesViewProps> = ({
           </div>
         ))}
       </div>
+      )}
 
       {/* Modal Nova Automação */}
       {showAddModal && (
@@ -312,7 +339,7 @@ export const CrmAutomacoesView: React.FC<CrmAutomacoesViewProps> = ({
                   required
                   value={messageTemplate}
                   onChange={(e) => setMessageTemplate(e.target.value)}
-                  placeholder="Olá {{nome}}! Aqui é da academia VB SPORT..."
+                  placeholder="Olá {{nome}}! Aqui é da equipe GL PRO FIT..."
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono focus:border-blue-500 focus:outline-hidden"
                 />
               </div>

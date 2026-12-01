@@ -36,6 +36,10 @@ export const AgendaEventosView: React.FC<AgendaEventosViewProps> = ({
     return events.filter(e => e.category === 'evento_diverso');
   }, [events]);
 
+  const certificatesCount = useMemo(() => {
+    return diversosEvents.filter(e => e.extraDetails?.certificate).length;
+  }, [diversosEvents]);
+
   const filteredEventos = useMemo(() => {
     return diversosEvents.filter(evt => {
       const matchSearch = 
@@ -70,7 +74,7 @@ export const AgendaEventosView: React.FC<AgendaEventosViewProps> = ({
           <div className="text-2xl font-bold text-emerald-600">
             {diversosEvents.reduce((acc, curr) => acc + (curr.enrolledOrConfirmedCount || 0), 0)} alunos
           </div>
-          <span className="text-2xs text-slate-500">Participação da comunidade VB</span>
+          <span className="text-2xs text-slate-500">Participação confirmada nos eventos</span>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
@@ -78,8 +82,12 @@ export const AgendaEventosView: React.FC<AgendaEventosViewProps> = ({
             <span className="text-xs font-medium">Certificados Emitidos</span>
             <FileCheck className="h-4 w-4 text-purple-600" />
           </div>
-          <div className="text-2xl font-bold text-purple-600">2 eventos</div>
-          <span className="text-2xs text-purple-700 font-medium">Com horas complementares</span>
+          <div className="text-2xl font-bold text-purple-600">
+            {certificatesCount} {certificatesCount === 1 ? 'evento' : 'eventos'}
+          </div>
+          <span className="text-2xs text-purple-700 font-medium">
+            {certificatesCount > 0 ? 'Com certificado digital' : 'Nenhum evento com certificado'}
+          </span>
         </div>
       </div>
 
@@ -200,7 +208,7 @@ export const AgendaEventosView: React.FC<AgendaEventosViewProps> = ({
                     onClick={() => {
                       sendWhatsAppMessage(
                         evt.contactPhone!,
-                        `Olá! Gostaria de saber mais sobre o evento "${evt.title}" na VB SPORT.`
+                        `Olá! Gostaria de saber mais sobre o evento "${evt.title}" na academia.`
                       );
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold transition-colors"

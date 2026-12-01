@@ -245,7 +245,7 @@ export const AgendaLocacoesView: React.FC<AgendaLocacoesViewProps> = ({
                       onClick={() => {
                         sendWhatsAppMessage(
                           loc.contactPhone!,
-                          `Olá ${loc.instructorOrHost || ''}! Informações da VB SPORT sobre sua locação no dia ${loc.date.split('-').reverse().join('/')} (${loc.startTime} - ${loc.endTime}).`
+                          `Olá ${loc.instructorOrHost || ''}! Informações sobre sua locação no dia ${loc.date.split('-').reverse().join('/')} (${loc.startTime} - ${loc.endTime}).`
                         );
                       }}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold transition-colors"

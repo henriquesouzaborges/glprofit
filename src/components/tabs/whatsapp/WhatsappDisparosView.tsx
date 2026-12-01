@@ -31,10 +31,10 @@ export const WhatsappDisparosView: React.FC<WhatsappDisparosViewProps> = ({
   const [name, setName] = useState('');
   const [audience, setAudience] = useState('Alunos Inadimplentes com mensalidade vencida');
   const [messageText, setMessageText] = useState(
-    'Olá {{nome}}! Sentimos sua falta nos treinos da VB SPORT. Preparamos uma condição especial para sua volta: 1 avaliação física com bioimpedância grátis! Responda SIM para agendar.'
+    'Olá {{nome}}! Sentimos sua falta nos treinos. Preparamos uma condição especial para sua volta: 1 avaliação física com bioimpedância grátis! Responda SIM para agendar.'
   );
   const [delaySec, setDelaySec] = useState(25);
-  const [testNumber, setTestNumber] = useState('+55 (11) 98765-4321');
+  const [testNumber, setTestNumber] = useState('');
 
   const handleAddVariable = (variable: string) => {
     setMessageText(prev => prev + ' ' + variable);
@@ -93,7 +93,7 @@ export const WhatsappDisparosView: React.FC<WhatsappDisparosViewProps> = ({
       <div className="p-3.5 bg-blue-50/80 border border-blue-200 rounded-xl flex items-start gap-3 text-xs text-blue-900 leading-relaxed">
         <ShieldCheck className="h-5 w-5 text-blue-700 shrink-0 mt-0.5" />
         <div>
-          <strong>Proteção do Número VB SPORT:</strong> O disparador inteligente utiliza tecnologia de rotação e delay randômico (intervalo de 15 a 45 segundos entre disparos), garantindo 100% de conformidade com as diretrizes da Meta e prevenindo bloqueios do WhatsApp comercial.
+          <strong>Proteção do Número Comercial:</strong> O disparador inteligente utiliza tecnologia de rotação e delay randômico (intervalo de 15 a 45 segundos entre disparos), garantindo 100% de conformidade com as diretrizes da Meta e prevenindo bloqueios do WhatsApp comercial.
         </div>
       </div>
 
@@ -286,7 +286,7 @@ export const WhatsappDisparosView: React.FC<WhatsappDisparosViewProps> = ({
                   Pré-visualização no celular do aluno
                 </span>
                 <div className="bg-white p-3 rounded-lg shadow-2xs border border-slate-200 text-xs text-slate-900 whitespace-pre-line max-w-sm">
-                  {messageText.replace('{{nome}}', 'Carlos').replace('{{plano}}', 'Plano Black VIP').replace('{{link_pay}}', 'https://pay.vbsport.com.br/fatura-1234')}
+                  {messageText.replace('{{nome}}', 'Aluno').replace('{{plano}}', 'Plano Ativo').replace('{{link_pay}}', 'https://pay.glprofit.com.br/fatura-1234')}
                   <div className="flex justify-end gap-1 text-[10px] text-slate-400 mt-1">
                     <span>11:45</span>
                     <CheckCheck className="h-3.5 w-3.5 text-sky-500" />

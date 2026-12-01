@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   CheckSquare, 
   Plus, 
@@ -25,9 +25,11 @@ import {
 import { 
   GoogleTask, 
   TaskUserColumn, 
-  TASK_COLUMNS, 
+  getColumnsForTenant,
   getStoredTasks, 
-  saveStoredTasks, 
+  saveStoredTasks,
+  deleteStoredTask,
+  deleteCompletedTasksForColumn,
   TaskPriority, 
   TaskCategory, 
   CATEGORY_LABELS, 
@@ -36,14 +38,44 @@ import {
 } from '../../../services/tasksService';
 import { SystemUser } from '../../../types';
 import { dispatchPushNotification } from '../../../services/notificationService';
+import { isMasterAdminUser } from '../../../services/userService';
 
 interface GoogleTasksViewProps {
   currentUser?: SystemUser | null;
 }
 
 export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser }) => {
-  const [tasks, setTasks] = useState<GoogleTask[]>(() => getStoredTasks());
-  const [columns] = useState<TaskUserColumn[]>(TASK_COLUMNS);
+  const isMaster = isMasterAdminUser(currentUser);
+  const callerCompanyId = useMemo(
+    () => (isMaster ? '' : (currentUser?.companyId || currentUser?.empresaId || '')),
+    [isMaster, currentUser?.companyId, currentUser?.empresaId]
+  );
+
+  const [columnsVersion, setColumnsVersion] = useState(0);
+
+  const columns = useMemo<TaskUserColumn[]>(
+    () => getColumnsForTenant(currentUser),
+    [currentUser?.id, currentUser?.name, currentUser?.role, currentUser?.companyId, currentUser?.empresaId, currentUser?.empresaName, currentUser?.avatar, columnsVersion]
+  );
+
+  const [tasks, setTasks] = useState<GoogleTask[]>(() => getStoredTasks(callerCompanyId || undefined));
+
+  useEffect(() => {
+    setTasks(getStoredTasks(callerCompanyId || undefined));
+  }, [callerCompanyId]);
+
+  useEffect(() => {
+    const bumpColumns = () => setColumnsVersion(v => v + 1);
+    const refreshTasks = () => setTasks(getStoredTasks(callerCompanyId || undefined));
+    window.addEventListener('glprofit_system_users_updated', bumpColumns);
+    window.addEventListener('glprofit_folha_updated', bumpColumns);
+    window.addEventListener('glprofit_tasks_updated', refreshTasks);
+    return () => {
+      window.removeEventListener('glprofit_system_users_updated', bumpColumns);
+      window.removeEventListener('glprofit_folha_updated', bumpColumns);
+      window.removeEventListener('glprofit_tasks_updated', refreshTasks);
+    };
+  }, [callerCompanyId]);
 
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState('');
@@ -67,13 +99,22 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
   const [globalFormData, setGlobalFormData] = useState({
     title: '',
     notes: '',
-    assignedUserId: columns[0]?.id || 'prof-1',
+    assignedUserId: columns[0]?.id || '',
     dueDate: new Date().toISOString().split('T')[0],
     dueTime: '12:00',
     priority: 'media' as TaskPriority,
     category: 'rotina' as TaskCategory,
     starred: false
   });
+
+  useEffect(() => {
+    if (columns.length > 0 && !columns.some(c => c.id === globalFormData.assignedUserId)) {
+      setGlobalFormData(prev => ({ ...prev, assignedUserId: columns[0].id }));
+    }
+    if (selectedColumnFilter !== 'all' && !columns.some(c => c.id === selectedColumnFilter)) {
+      setSelectedColumnFilter('all');
+    }
+  }, [columns, globalFormData.assignedUserId, selectedColumnFilter]);
 
   // Toast feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -85,7 +126,7 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
 
   const updateTasksList = (newTasks: GoogleTask[]) => {
     setTasks(newTasks);
-    saveStoredTasks(newTasks);
+    saveStoredTasks(newTasks, callerCompanyId || undefined);
   };
 
   // Toggle Task Completion
@@ -130,7 +171,8 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
     e?.stopPropagation();
     if (confirm(`Deseja remover a tarefa "${taskTitle}"?`)) {
       const next = tasks.filter(t => t.id !== taskId);
-      updateTasksList(next);
+      setTasks(next);
+      deleteStoredTask(taskId, callerCompanyId || undefined).catch(() => {});
       if (editingTask?.id === taskId) {
         setIsDetailModalOpen(false);
         setEditingTask(null);
@@ -148,8 +190,8 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
       id: `task-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       assignedUserId: column.id,
       assignedUserName: column.name,
-      creatorUserId: currentUser ? (currentUser.id || 'admin') : 'admin',
-      creatorUserName: currentUser ? currentUser.name : 'Administrador',
+      creatorUserId: currentUser?.id || columns[0]?.id || 'unidade',
+      creatorUserName: currentUser?.name || 'Gestão',
       title: state.title.trim(),
       notes: '',
       dueDate: state.dueDate || new Date().toISOString().split('T')[0],
@@ -157,7 +199,8 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
       category: state.category || 'rotina',
       starred: false,
       completed: false,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      companyId: callerCompanyId || undefined
     };
 
     updateTasksList([newTask, ...tasks]);
@@ -190,14 +233,19 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
     e.preventDefault();
     if (!globalFormData.title.trim()) return;
 
-    const targetUser = columns.find(c => c.id === globalFormData.assignedUserId) || columns[0];
+    const targetUser = columns.find(c => c.id === globalFormData.assignedUserId) || columns[0] || {
+      id: currentUser?.id || 'unidade-gestao',
+      name: currentUser?.name || 'Gestão da Unidade',
+      role: 'Gestão',
+      department: 'Unidade'
+    };
 
     const newTask: GoogleTask = {
       id: `task-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       assignedUserId: targetUser.id,
       assignedUserName: targetUser.name,
-      creatorUserId: currentUser ? (currentUser.id || 'admin') : 'admin',
-      creatorUserName: currentUser ? currentUser.name : 'Administrador',
+      creatorUserId: currentUser?.id || targetUser.id,
+      creatorUserName: currentUser?.name || 'Gestão',
       title: globalFormData.title.trim(),
       notes: globalFormData.notes.trim(),
       dueDate: globalFormData.dueDate,
@@ -206,7 +254,8 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
       category: globalFormData.category,
       starred: globalFormData.starred,
       completed: false,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      companyId: callerCompanyId || undefined
     };
 
     updateTasksList([newTask, ...tasks]);
@@ -224,7 +273,7 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
     setGlobalFormData({
       title: '',
       notes: '',
-      assignedUserId: columns[0]?.id || 'prof-1',
+      assignedUserId: columns[0]?.id || '',
       dueDate: new Date().toISOString().split('T')[0],
       dueTime: '12:00',
       priority: 'media',
@@ -284,7 +333,8 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
   const handleClearCompleted = (columnId: string, columnName: string) => {
     if (confirm(`Deseja limpar todas as tarefas concluídas da coluna de ${columnName}?`)) {
       const next = tasks.filter(t => !(t.assignedUserId === columnId && t.completed));
-      updateTasksList(next);
+      setTasks(next);
+      deleteCompletedTasksForColumn(columnId, callerCompanyId || undefined).catch(() => {});
       showToast(`Tarefas concluídas de ${columnName} foram limpas.`);
     }
   };
@@ -350,7 +400,7 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Quadro colaborativo de afazeres: administradores e professores podem delegar e registrar tarefas em cada coluna
+                Quadro colaborativo de afazeres: coordenadores, gestores e professores podem delegar e registrar tarefas em cada coluna
               </p>
             </div>
           </div>
@@ -412,7 +462,18 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={selectedColumnFilter}
+              onChange={(e) => setSelectedColumnFilter(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 focus:bg-white focus:border-blue-500 focus:outline-hidden cursor-pointer"
+            >
+              <option value="all">Toda a Equipe ({columns.length})</option>
+              {columns.map(col => (
+                <option key={col.id} value={col.id}>{col.name}</option>
+              ))}
+            </select>
+
             <div className="relative w-full sm:w-56">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
               <input
@@ -429,7 +490,9 @@ export const GoogleTasksView: React.FC<GoogleTasksViewProps> = ({ currentUser })
 
       {/* GOOGLE TASKS COLUMNS BOARD (One Column per User) */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
-        {columns.map((column) => {
+        {columns
+          .filter(col => selectedColumnFilter === 'all' || col.id === selectedColumnFilter)
+          .map((column) => {
           const columnTasks = filteredTasks.filter(t => t.assignedUserId === column.id);
           const pendingColumnTasks = columnTasks.filter(t => !t.completed);
           const completedColumnTasks = columnTasks.filter(t => t.completed);

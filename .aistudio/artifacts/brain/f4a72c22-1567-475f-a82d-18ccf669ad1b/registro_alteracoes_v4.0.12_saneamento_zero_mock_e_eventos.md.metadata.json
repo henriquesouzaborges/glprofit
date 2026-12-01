@@ -1,0 +1,4 @@
+{
+  "summary":  "Registro técnico detalhado da versão v4.0.12 documentando a eliminação integral de dados fictícios (DRE, Relatórios, Certificados Emitidos, Bem-Estar Análise, WhatsApp e CRM), remoção total da sub-aba Eventos de Jogos, higiene de marca (remoção de VBSport e Sistema de Horas) e isolamento multi-tenant completo em Tarefas, Folha de Ponto, Avaliações, Treinos e App.tsx.",
+  "updatedAt":  "2026-11-23T13:14:07.710670466Z"
+}

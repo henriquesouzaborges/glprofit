@@ -15,17 +15,25 @@ import {
   Filter,
   BarChart2
 } from 'lucide-react';
-import { Student, FinancialTransaction } from '../../types';
+import { Student, FinancialTransaction, Plan, Product, ClassSession, Lead } from '../../types';
 import { formatCurrency, sendWhatsAppMessage } from '../../utils';
 
 interface RelatoriosTabProps {
   students: Student[];
   transactions: FinancialTransaction[];
+  plans?: Plan[];
+  products?: Product[];
+  classes?: ClassSession[];
+  leads?: Lead[];
 }
 
 export const RelatoriosTab: React.FC<RelatoriosTabProps> = ({
   students,
-  transactions
+  transactions,
+  plans = [],
+  products = [],
+  classes = [],
+  leads = []
 }) => {
   const [reportType, setReportType] = useState<'financeiro' | 'inadimplencia' | 'frequencia' | 'vendas' | 'churn'>('financeiro');
   const [period, setPeriod] = useState<'atual' | 'trimestre' | 'ano'>('atual');
@@ -39,14 +47,76 @@ export const RelatoriosTab: React.FC<RelatoriosTabProps> = ({
   const overdueStudents = students.filter(s => s.status === 'inadimplente');
   const totalOverdueAmount = overdueStudents.reduce((acc, s) => acc + s.pendingAmount, 0);
 
-  // Inactive students (no access in last 15 days or never)
-  const absentStudents = students.filter(s => s.status === 'ativo' && (!s.lastAccess || s.lastAccess.includes('2023') || s.lastAccess.includes('15 dias')));
+  // Alunos ativos com registro de ausência prolongada
+  const absentStudents = students.filter(
+    s => s.status === 'ativo' && !!s.lastAccess && (s.lastAccess.includes('2023') || s.lastAccess.includes('15 dias'))
+  );
 
-  const totalRevenue = transactions.filter(t => t.type === 'receita' && t.status === 'pago').reduce((acc, t) => acc + t.amount, 0);
-  const totalExpenses = transactions.filter(t => t.type === 'despesa' && t.status === 'pago').reduce((acc, t) => acc + t.amount, 0);
-  const deductions = totalRevenue * 0.03;
-  const netProfit = totalRevenue - deductions - totalExpenses;
+  const activeStudentsCount = students.filter(s => s.status === 'ativo').length;
+  const totalClassCheckins = classes.reduce(
+    (acc, cls) => acc + cls.enrolledStudents.filter(e => e.checkedIn || e.status === 'presente').length,
+    0
+  );
+  const avgWeeklyFrequency = activeStudentsCount > 0 ? (totalClassCheckins / activeStudentsCount).toFixed(1) : '0.0';
+  const convertedLeadsCount = leads.filter(l => l.stage === 'matriculado').length;
+  const crmRescueRate = leads.length > 0 ? Math.round((convertedLeadsCount / leads.length) * 100) : 0;
+
+  const paidRevenues = transactions.filter(t => t.type === 'receita' && t.status === 'pago');
+  const paidExpenses = transactions.filter(t => t.type === 'despesa' && t.status === 'pago');
+
+  const isProductSaleTx = (t: FinancialTransaction) =>
+    t.category === 'venda_produtos' ||
+    /lanchonete|comanda|produto|pdv|loja|consumo/i.test(`${t.category || ''} ${t.description || ''}`);
+
+  const isDeductionTx = (t: FinancialTransaction) =>
+    /imposto|taxa|dedu|gateway|profit pay|cart[aã]o|iss|pis|cofins/i.test(`${t.category || ''} ${t.description || ''}`);
+
+  const totalRevenue = paidRevenues.reduce((acc, t) => acc + (t.amount || 0), 0);
+  const productsRevenue = paidRevenues.filter(isProductSaleTx).reduce((acc, t) => acc + (t.amount || 0), 0);
+  const plansRevenue = totalRevenue - productsRevenue;
+
+  const totalExpenses = paidExpenses.reduce((acc, t) => acc + (t.amount || 0), 0);
+  const deductions = paidExpenses.filter(isDeductionTx).reduce((acc, t) => acc + (t.amount || 0), 0);
+  const operatingExpenses = totalExpenses - deductions;
+
+  const netProfit = totalRevenue - deductions - operatingExpenses;
   const netMargin = totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : '0.0';
+
+  // Ranking real de planos contratados
+  const planCountMap = new Map<string, number>();
+  plans.forEach((p) => {
+    if (p.name) planCountMap.set(p.name, 0);
+  });
+  students.forEach((s) => {
+    const planLabel = (s.planName || s.plan || '').trim();
+    if (planLabel) {
+      planCountMap.set(planLabel, (planCountMap.get(planLabel) || 0) + 1);
+    }
+  });
+  const planRanking = Array.from(planCountMap.entries())
+    .map(([name, count]) => ({
+      name,
+      count,
+      percent: students.length > 0 ? Math.round((count / students.length) * 100) : 0
+    }))
+    .filter((item) => item.count > 0 || plans.some((p) => p.name === item.name))
+    .sort((a, b) => b.count - a.count);
+
+  // Ranking real de produtos vendidos (transações pagas de balcão/comandas + catálogo real)
+  const productSalesMap = new Map<string, { name: string; count: number; revenue: number }>();
+  paidRevenues.filter(isProductSaleTx).forEach((tx) => {
+    const matchedProduct = products.find((p) =>
+      tx.description.toLowerCase().includes(p.name.toLowerCase())
+    );
+    const label = matchedProduct ? matchedProduct.name : (tx.description || 'Venda de Produto');
+    const current = productSalesMap.get(label) || { name: label, count: 0, revenue: 0 };
+    productSalesMap.set(label, {
+      name: label,
+      count: current.count + 1,
+      revenue: current.revenue + (tx.amount || 0)
+    });
+  });
+  const productRanking = Array.from(productSalesMap.values()).sort((a, b) => b.revenue - a.revenue);
 
   const handleExportCSV = () => {
     const rows = transactions.map(t => `"${t.date}","${t.type}","${t.category}","${t.description}",${t.amount},"${t.status}"`).join('\n');
@@ -193,11 +263,11 @@ export const RelatoriosTab: React.FC<RelatoriosTabProps> = ({
             <div className="space-y-2 text-xs divide-y divide-slate-100">
               <div className="flex justify-between py-1.5 font-bold text-slate-900">
                 <span>(+) RECEITA BRUTA COM PLANOS E MENSALIDADES</span>
-                <span className="font-mono text-emerald-600">{formatCurrency(totalRevenue)}</span>
+                <span className="font-mono text-emerald-600">{formatCurrency(plansRevenue)}</span>
               </div>
               <div className="flex justify-between py-1.5 text-slate-600">
                 <span className="pl-4">Receita com Vendas no Balcão & Comandas</span>
-                <span className="font-mono text-emerald-600">{formatCurrency(totalRevenue * 0.1)}</span>
+                <span className="font-mono text-emerald-600">{formatCurrency(productsRevenue)}</span>
               </div>
               <div className="flex justify-between py-1.5 font-bold text-slate-900">
                 <span>(-) DEDUÇÕES E TAXAS DE CARTÃO (GL PROFIT PAY)</span>
@@ -205,7 +275,7 @@ export const RelatoriosTab: React.FC<RelatoriosTabProps> = ({
               </div>
               <div className="flex justify-between py-1.5 font-bold text-slate-900">
                 <span>(-) DESPESAS FIXAS E OPERACIONAIS</span>
-                <span className="font-mono text-rose-600">- {formatCurrency(totalExpenses)}</span>
+                <span className="font-mono text-rose-600">- {formatCurrency(operatingExpenses)}</span>
               </div>
               <div className="flex justify-between py-2 font-black text-sm text-slate-900 bg-slate-50 px-3 rounded-lg">
                 <span>LUCRO LÍQUIDO DO PERÍODO</span>
@@ -304,29 +374,73 @@ export const RelatoriosTab: React.FC<RelatoriosTabProps> = ({
               Alunos Ausentes da Academia (Alerta de Evasão / Churn Prevention)
             </h2>
             <p className="text-xs text-slate-500">
-              Alunos matriculados que não realizam check-in há mais de 10 dias têm 4x mais chances de cancelar.
+              Indicadores calculados em tempo real com base nos alunos ativos, check-ins em turmas e conversões do CRM.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="p-4 rounded-xl bg-blue-50 border border-blue-100 text-xs space-y-1">
               <div className="font-bold text-blue-900">Frequência Geral Média</div>
-              <div className="text-2xl font-bold text-blue-700">3.4x / semana</div>
-              <div className="text-blue-600">Índice excelente para retenção anual</div>
+              <div className="text-2xl font-bold text-blue-700">{avgWeeklyFrequency}x / semana</div>
+              <div className="text-blue-600">
+                {activeStudentsCount > 0 ? `${totalClassCheckins} check-in(s) em ${activeStudentsCount} aluno(s)` : 'Nenhum check-in registrado ainda'}
+              </div>
             </div>
 
             <div className="p-4 rounded-xl bg-amber-50 border border-amber-100 text-xs space-y-1">
               <div className="font-bold text-amber-900">Alunos em Zona de Risco</div>
-              <div className="text-2xl font-bold text-amber-700">12 alunos</div>
-              <div className="text-amber-600">Sem check-in há +15 dias</div>
+              <div className="text-2xl font-bold text-amber-700">
+                {absentStudents.length} {absentStudents.length === 1 ? 'aluno' : 'alunos'}
+              </div>
+              <div className="text-amber-600">Sem check-in registrado há +15 dias</div>
             </div>
 
             <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-100 text-xs space-y-1">
-              <div className="font-bold text-emerald-900">Taxa de Resgate CRM</div>
-              <div className="text-2xl font-bold text-emerald-700">74%</div>
-              <div className="text-emerald-600">Retornam após mensagem de incentivo</div>
+              <div className="font-bold text-emerald-900">Taxa de Conversão CRM</div>
+              <div className="text-2xl font-bold text-emerald-700">{crmRescueRate}%</div>
+              <div className="text-emerald-600">
+                {leads.length > 0 ? `${convertedLeadsCount} matrícula(s) de ${leads.length} lead(s)` : 'Nenhum lead registrado no CRM'}
+              </div>
             </div>
           </div>
+
+          {absentStudents.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+              Nenhum aluno em zona de risco identificado no momento.
+            </div>
+          ) : (
+            <div className="overflow-x-auto pt-2">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-2.5">Aluno</th>
+                    <th className="px-4 py-2.5">Plano</th>
+                    <th className="px-4 py-2.5">Último Acesso</th>
+                    <th className="px-4 py-2.5 text-right">Contato</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {absentStudents.map((s) => (
+                    <tr key={s.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-2.5 font-semibold text-slate-900">{s.name}</td>
+                      <td className="px-4 py-2.5 text-slate-600">{s.planName || s.plan || '—'}</td>
+                      <td className="px-4 py-2.5 text-amber-700 font-medium">{s.lastAccess || 'Sem registro'}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        {s.phone && (
+                          <button
+                            onClick={() => sendWhatsAppMessage(s.phone, `Olá ${s.name}! Sentimos sua falta nos treinos desta semana. Podemos ajudar a ajustar sua rotina?`, s.name, s.id)}
+                            className="text-xs text-emerald-700 font-bold hover:underline"
+                          >
+                            Enviar Incentivo
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -342,38 +456,42 @@ export const RelatoriosTab: React.FC<RelatoriosTabProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="border border-slate-200 rounded-xl p-4 space-y-2">
               <div className="font-bold text-slate-900">Planos Mais Contratados</div>
-              <div className="space-y-1.5">
-                <div className="flex justify-between py-1 border-b border-slate-100">
-                  <span>Plano Anual Black VIP</span>
-                  <span className="font-bold text-slate-800">182 matrículas (63%)</span>
+              {planRanking.length === 0 ? (
+                <div className="py-4 text-center text-slate-400">
+                  Nenhuma matrícula registrada no período.
                 </div>
-                <div className="flex justify-between py-1 border-b border-slate-100">
-                  <span>Plano Semestral Fit</span>
-                  <span className="font-bold text-slate-800">94 matrículas (23%)</span>
+              ) : (
+                <div className="space-y-1.5">
+                  {planRanking.map((item) => (
+                    <div key={item.name} className="flex justify-between py-1 border-b border-slate-100 last:border-b-0">
+                      <span>{item.name}</span>
+                      <span className="font-bold text-slate-800">
+                        {item.count} {item.count === 1 ? 'matrícula' : 'matrículas'} ({item.percent}%)
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                <div className="flex justify-between py-1">
-                  <span>Plano Mensal Livre</span>
-                  <span className="font-bold text-slate-800">56 matrículas (10%)</span>
-                </div>
-              </div>
+              )}
             </div>
 
             <div className="border border-slate-200 rounded-xl p-4 space-y-2">
               <div className="font-bold text-slate-900">Produtos de Balcão Mais Vendidos</div>
-              <div className="space-y-1.5">
-                <div className="flex justify-between py-1 border-b border-slate-100">
-                  <span>Água Mineral Crystal 500ml</span>
-                  <span className="font-bold text-slate-800">214 un. vendidas</span>
+              {productRanking.length === 0 ? (
+                <div className="py-4 text-center text-slate-400">
+                  Nenhuma venda de produto registrada no período.
                 </div>
-                <div className="flex justify-between py-1 border-b border-slate-100">
-                  <span>Barra de Proteína Crisp Trufada</span>
-                  <span className="font-bold text-slate-800">89 un. vendidas</span>
+              ) : (
+                <div className="space-y-1.5">
+                  {productRanking.map((item) => (
+                    <div key={item.name} className="flex justify-between py-1 border-b border-slate-100 last:border-b-0">
+                      <span>{item.name}</span>
+                      <span className="font-bold text-slate-800">
+                        {item.count} un. vendida(s) • {formatCurrency(item.revenue)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                <div className="flex justify-between py-1">
-                  <span>Creatina Monohidratada 300g</span>
-                  <span className="font-bold text-slate-800">32 un. vendidas</span>
-                </div>
-              </div>
+              )}
             </div>
           </div>
         </div>

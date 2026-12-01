@@ -17,6 +17,10 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface FotosPosturalViewProps {
   student: Student;
@@ -35,7 +39,7 @@ export const FotosPosturalView: React.FC<FotosPosturalViewProps> = ({ student, o
   const STORAGE_KEY = `glprofit_postural_${student?.id || 'default'}`;
 
   const [evaluationDate, setEvaluationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [evaluator, setEvaluator] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [evaluator, setEvaluator] = useState('Avaliador Responsável');
   const [globalGrid, setGlobalGrid] = useState(true);
 
   // 4 Fotos Fotogramétricas Padronizadas
@@ -91,22 +95,30 @@ export const FotosPosturalView: React.FC<FotosPosturalViewProps> = ({ student, o
 
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Carrega dados salvos
+  // Carrega dados salvos e sincroniza com Firestore
   useEffect(() => {
+    const applyParsed = (parsed: any) => {
+      if (!parsed) return;
+      if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
+      if (parsed.evaluator) setEvaluator(parsed.evaluator);
+      if (parsed.photos) setPhotos(parsed.photos);
+      if (parsed.postureChecklist) setPostureChecklist(parsed.postureChecklist);
+      if (parsed.correctiveActions) setCorrectiveActions(parsed.correctiveActions);
+    };
+
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
-        if (parsed.evaluator) setEvaluator(parsed.evaluator);
-        if (parsed.photos) setPhotos(parsed.photos);
-        if (parsed.postureChecklist) setPostureChecklist(parsed.postureChecklist);
-        if (parsed.correctiveActions) setCorrectiveActions(parsed.correctiveActions);
-      }
+      if (saved) applyParsed(JSON.parse(saved));
     } catch {
       // Ignora erro
     }
-  }, [STORAGE_KEY]);
+
+    const unsub = subscribeAssessmentSubRecord('fotos_postural', student?.id || '', applyParsed, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY
+    });
+    return () => unsub();
+  }, [STORAGE_KEY, student?.id, student?.companyId, student?.empresaId]);
 
   const handleToggleSingleGrid = (index: number) => {
     setPhotos(prev => {
@@ -149,7 +161,9 @@ export const FotosPosturalView: React.FC<FotosPosturalViewProps> = ({ student, o
       savedAt: new Date().toISOString()
     };
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    void saveAssessmentSubRecord('fotos_postural', student, payload, {
+      localStorageKey: STORAGE_KEY
+    });
     if (onSave) onSave(payload);
 
     setSavedSuccess(true);

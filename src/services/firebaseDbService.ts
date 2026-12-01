@@ -14,6 +14,8 @@ import {
 import { db, auth, handleFirestoreError, OperationType, testConnection } from '../lib/firebase';
 export { db, auth };
 
+export const FRIENDLY_CONNECTION_ERROR = 'Não conseguimos carregar os dados agora. Verifique sua conexão.';
+
 export interface DatabaseStatus {
   connected: boolean;
   syncing: boolean;
@@ -47,8 +49,8 @@ function updateStatus(patch: Partial<DatabaseStatus>) {
   statusListeners.forEach(listener => listener(currentDbStatus));
 }
 
-// Remove undefined fields and forbidden plaintext credentials recursively before writing to Firestore
-function sanitizeForFirestore<T>(value: T): T {
+// Remove undefined fields and forbidden plaintext credentials recursively before writing to cloud database
+export function sanitizeForFirestore<T>(value: T): T {
   if (Array.isArray(value)) {
     return value.map(item => sanitizeForFirestore(item)) as unknown as T;
   }
@@ -64,12 +66,41 @@ function sanitizeForFirestore<T>(value: T): T {
   return value;
 }
 
-// Save or update a single document in Firestore
+export function isConnectivityError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+
+  if (
+    code === 'permission-denied' ||
+    code === 'unauthenticated' ||
+    msg.includes('missing or insufficient permissions') ||
+    msg.includes('permission_denied')
+  ) {
+    return false;
+  }
+
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    msg.includes('the client is offline') ||
+    msg.includes('client is offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('timeout')
+  );
+}
+
+// Save or update a single document
 export async function saveDocToFirestore<T extends { id: string }>(
   collectionName: string, 
   data: T
 ): Promise<void> {
-  if (!data || !data.id) return;
+  if (!data || !data.id || !auth?.currentUser) return;
   const path = `${collectionName}/${data.id}`;
   updateStatus({ syncing: true });
   
@@ -84,18 +115,21 @@ export async function saveDocToFirestore<T extends { id: string }>(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
-    const errMsg = error instanceof Error ? error.message : 'Erro ao sincronizar com banco em nuvem';
-    updateStatus({ syncing: false, error: errMsg });
+    if (isConnectivityError(error)) {
+      updateStatus({ connected: false, syncing: false, error: FRIENDLY_CONNECTION_ERROR });
+      throw new Error(FRIENDLY_CONNECTION_ERROR);
+    }
+    updateStatus({ syncing: false });
     throw error;
   }
 }
 
-// Delete a document in Firestore
+// Delete a document
 export async function deleteDocFromFirestore(
   collectionName: string, 
   id: string
 ): Promise<void> {
-  if (!id) return;
+  if (!id || !auth?.currentUser) return;
   const path = `${collectionName}/${id}`;
   updateStatus({ syncing: true });
 
@@ -106,26 +140,28 @@ export async function deleteDocFromFirestore(
       connected: true,
       syncing: false, 
       lastSync: new Date().toLocaleTimeString('pt-BR'),
-      error: null
+      error: null 
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
-    const errMsg = error instanceof Error ? error.message : 'Erro ao excluir registro no Firestore';
-    updateStatus({ syncing: false, error: errMsg });
+    if (isConnectivityError(error)) {
+      updateStatus({ connected: false, syncing: false, error: FRIENDLY_CONNECTION_ERROR });
+      throw new Error(FRIENDLY_CONNECTION_ERROR);
+    }
+    updateStatus({ syncing: false });
     throw error;
   }
 }
 
-// Save or sync an entire collection to Firestore (Batch writes)
+// Save or sync an entire collection (Batch writes)
 export async function syncCollectionToFirestore<T extends { id: string }>(
   collectionName: string, 
   items: T[]
 ): Promise<void> {
-  if (!items || items.length === 0) return;
+  if (!items || items.length === 0 || !auth?.currentUser) return;
   updateStatus({ syncing: true });
 
   try {
-    // Firestore batch limit is 500 operations
     const chunks: T[][] = [];
     for (let i = 0; i < items.length; i += 400) {
       chunks.push(items.slice(i, i + 400));
@@ -154,8 +190,11 @@ export async function syncCollectionToFirestore<T extends { id: string }>(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, collectionName);
-    const errMsg = error instanceof Error ? error.message : 'Falha no lote de sincronização';
-    updateStatus({ syncing: false, error: errMsg });
+    if (isConnectivityError(error)) {
+      updateStatus({ connected: false, syncing: false, error: FRIENDLY_CONNECTION_ERROR });
+    } else {
+      updateStatus({ syncing: false });
+    }
   }
 }
 
@@ -181,13 +220,15 @@ export async function fetchCollectionFromFirestore<T extends { id: string }>(
     return results;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, collectionName);
-    const errMsg = error instanceof Error ? error.message : 'Erro ao consultar coleção no Firestore';
-    updateStatus({ connected: false, error: errMsg });
+    if (isConnectivityError(error)) {
+      updateStatus({ connected: false, error: FRIENDLY_CONNECTION_ERROR });
+      throw new Error(FRIENDLY_CONNECTION_ERROR);
+    }
     throw error;
   }
 }
 
-// Subscribe to real-time changes on a collection (Zero-Mock: never inject fake fallback data on error)
+// Subscribe to real-time changes with silent background retry before surfacing a friendly error
 export function subscribeToFirestoreCollection<T extends { id: string }>(
   collectionName: string,
   onData: (data: T[]) => void,
@@ -195,55 +236,124 @@ export function subscribeToFirestoreCollection<T extends { id: string }>(
   onError?: (error: Error) => void,
   constraints?: QueryConstraint[]
 ): Unsubscribe {
-  const colRef = collection(db, collectionName);
-  const targetRef = constraints && constraints.length > 0 ? query(colRef, ...constraints) : colRef;
+  const MAX_SILENT_RETRIES = 3;
+  const RETRY_DELAYS_MS = [1200, 2500, 5000];
 
-  return onSnapshot(
-    targetRef,
-    (snapshot) => {
-      if (snapshot.empty && initialSeedFallback && initialSeedFallback.length > 0) {
-        // Explicit initial seed only when non-empty seed is explicitly provided
-        syncCollectionToFirestore(collectionName, initialSeedFallback);
-        onData(initialSeedFallback);
-        return;
-      }
+  let cancelled = false;
+  let retryCount = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeUnsub: Unsubscribe | null = null;
 
-      const items: T[] = [];
-      snapshot.forEach((docSnap: DocumentData) => {
-        items.push(docSnap.data() as T);
-      });
+  const startListener = () => {
+    if (cancelled) return;
+    const colRef = collection(db, collectionName);
+    const targetRef = constraints && constraints.length > 0 ? query(colRef, ...constraints) : colRef;
 
-      updateStatus({
-        connected: true,
-        error: null,
-        lastSync: new Date().toLocaleTimeString('pt-BR'),
-        collectionsCount: {
-          ...currentDbStatus.collectionsCount,
-          [collectionName]: items.length
+    activeUnsub = onSnapshot(
+      targetRef,
+      (snapshot) => {
+        retryCount = 0;
+        if (snapshot.empty && initialSeedFallback && initialSeedFallback.length > 0) {
+          syncCollectionToFirestore(collectionName, initialSeedFallback);
+          onData(initialSeedFallback);
+          return;
         }
-      });
 
-      // Always propagate real state including empty [] so UI shows genuine Empty States
-      onData(items);
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.GET, collectionName);
-      const errMsg = error instanceof Error ? error.message : String(error);
-      updateStatus({ connected: false, error: `Falha ao sincronizar "${collectionName}": ${errMsg}` });
-      onError?.(error instanceof Error ? error : new Error(errMsg));
+        const items: T[] = [];
+        snapshot.forEach((docSnap: DocumentData) => {
+          items.push(docSnap.data() as T);
+        });
+
+        updateStatus({
+          connected: true,
+          error: null,
+          lastSync: new Date().toLocaleTimeString('pt-BR'),
+          collectionsCount: {
+            ...currentDbStatus.collectionsCount,
+            [collectionName]: items.length
+          }
+        });
+
+        onData(items);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, collectionName);
+        if (cancelled) return;
+
+        if (retryCount < MAX_SILENT_RETRIES) {
+          const delay = RETRY_DELAYS_MS[retryCount] ?? 5000;
+          retryCount += 1;
+          if (activeUnsub) {
+            activeUnsub();
+            activeUnsub = null;
+          }
+          retryTimer = setTimeout(() => {
+            startListener();
+          }, delay);
+          return;
+        }
+
+        if (isConnectivityError(error)) {
+          updateStatus({ connected: false, error: FRIENDLY_CONNECTION_ERROR });
+          onError?.(new Error(FRIENDLY_CONNECTION_ERROR));
+        } else {
+          onError?.(error instanceof Error ? error : new Error('Não foi possível sincronizar este módulo.'));
+        }
+      }
+    );
+  };
+
+  startListener();
+
+  return () => {
+    cancelled = true;
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
     }
-  );
+    if (activeUnsub) {
+      activeUnsub();
+      activeUnsub = null;
+    }
+  };
 }
 
-// Boot initializer: verify connection and initialize status
+let bootProbeInFlight: Promise<boolean> | null = null;
+
+// Boot initializer: verify connection with silent retries before surfacing connectivity alert
 export async function initializeDatabase(): Promise<boolean> {
-  const isHealthy = await testConnection();
-  updateStatus({
-    connected: isHealthy,
-    lastSync: isHealthy ? new Date().toLocaleTimeString('pt-BR') : null,
-    error: isHealthy ? null : 'Falha de conexão com o banco em nuvem Firebase Firestore'
+  if (bootProbeInFlight) return bootProbeInFlight;
+
+  bootProbeInFlight = (async () => {
+    const delays = [0, 1200, 2500];
+    let isHealthy = false;
+    for (let i = 0; i < delays.length; i++) {
+      if (delays[i] > 0) {
+        await new Promise(resolve => setTimeout(resolve, delays[i]));
+      }
+      isHealthy = await testConnection();
+      if (isHealthy) break;
+    }
+
+    updateStatus({
+      connected: isHealthy,
+      lastSync: isHealthy ? new Date().toLocaleTimeString('pt-BR') : currentDbStatus.lastSync,
+      error: isHealthy ? null : FRIENDLY_CONNECTION_ERROR
+    });
+    return isHealthy;
+  })().finally(() => {
+    bootProbeInFlight = null;
   });
-  return isHealthy;
+
+  return bootProbeInFlight;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    if (currentDbStatus.error) {
+      initializeDatabase().catch(() => {});
+    }
+  });
 }
 
 export function getDatabaseStatus(): DatabaseStatus {
@@ -258,10 +368,6 @@ export interface MasterSyncResult {
   error?: string;
 }
 
-/**
- * Força a sincronização completa de todos os módulos, configurações e registros
- * do GL PRO FIT para o banco de dados Firebase Firestore
- */
 export async function syncAllSystemDataToCloud(customData?: Record<string, any[]>): Promise<MasterSyncResult> {
   updateStatus({ syncing: true });
   const result: MasterSyncResult = {
@@ -272,10 +378,8 @@ export async function syncAllSystemDataToCloud(customData?: Record<string, any[]
   };
 
   try {
-    // 1. Coleta dados locais ou customizados
     const collectionsToSync: Record<string, any[]> = customData || {};
 
-    // Helper para ler LocalStorage de forma segura
     const readLocal = (key: string): any[] => {
       try {
         const raw = localStorage.getItem(key);
@@ -315,10 +419,16 @@ export async function syncAllSystemDataToCloud(customData?: Record<string, any[]
       satisfaction_surveys: 'vbsport_crm_surveys',
       calendar_events: 'vbsport_calendar_events',
       system_users: 'vbsport_system_users',
-      team_tasks: 'glprofit_team_tasks',
+      team_tasks: 'vbsport_google_tasks',
       folha_teachers: 'vbsport_folha_teachers',
       folha_turmas: 'vbsport_folha_turmas',
+      folha_eventos: 'vbsport_folha_eventos',
       folha_records: 'vbsport_folha_records',
+      professor_commitments: 'vbsport_user_agenda_commitments',
+      elenco_groups: 'glfit_elenco_groups',
+      wellness_checkins: 'glprofit_wellness_checkins',
+      physical_assessments: 'glprofit_physical_assessments',
+      lesson_plans: 'glprofit_lesson_plans',
       whatsapp_chats: 'vbsport_whatsapp_chats',
       security_audit_logs: 'glprofit_security_audit_logs',
       student_invites: 'glprofit_student_invites',
@@ -334,7 +444,6 @@ export async function syncAllSystemDataToCloud(customData?: Record<string, any[]
       }
     }
 
-    // Salvar tab configurations
     const tabConfigs = localStorage.getItem('vbsport_tab_configurations');
     if (tabConfigs) {
       try {
@@ -351,7 +460,6 @@ export async function syncAllSystemDataToCloud(customData?: Record<string, any[]
       }
     }
 
-    // 2. Executa a sincronização em lote para cada coleção no Firestore
     for (const [colName, items] of Object.entries(collectionsToSync)) {
       if (Array.isArray(items) && items.length > 0) {
         await syncCollectionToFirestore(colName, items);
@@ -370,9 +478,9 @@ export async function syncAllSystemDataToCloud(customData?: Record<string, any[]
 
     return result;
   } catch (error) {
-    const errMsg = error instanceof Error ? error.message : String(error);
-    result.error = errMsg;
-    updateStatus({ syncing: false, error: 'Erro ao executar sincronização mestre' });
+    console.error('Sync all data warning:', error);
+    result.error = FRIENDLY_CONNECTION_ERROR;
+    updateStatus({ syncing: false, error: FRIENDLY_CONNECTION_ERROR });
     return result;
   }
 }

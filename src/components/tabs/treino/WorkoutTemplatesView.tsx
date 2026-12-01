@@ -27,7 +27,8 @@ import { WORKOUT_TEMPLATES } from './exerciseDatabase';
 import { 
   getCustomTemplates, 
   saveCustomTemplate, 
-  deleteCustomTemplate 
+  deleteCustomTemplate,
+  subscribeCustomTemplates
 } from './templateStorage';
 import WorkoutTemplateEditorModal from './WorkoutTemplateEditorModal';
 
@@ -91,14 +92,18 @@ export const WorkoutTemplatesView: React.FC<WorkoutTemplatesViewProps> = ({
     };
   }, []);
 
-  // Sync custom templates from localStorage and custom events
+  // Sync custom templates from localStorage, custom events, and Firestore
   useEffect(() => {
     const handleUpdate = () => {
       setCustomTemplates(getCustomTemplates());
     };
     window.addEventListener('gl_pro_fit_templates_updated', handleUpdate);
+    const unsub = subscribeCustomTemplates((cloudTemplates) => {
+      setCustomTemplates(cloudTemplates);
+    });
     return () => {
       window.removeEventListener('gl_pro_fit_templates_updated', handleUpdate);
+      unsub();
     };
   }, []);
 
@@ -235,7 +240,7 @@ export const WorkoutTemplatesView: React.FC<WorkoutTemplatesViewProps> = ({
       id: `tpl-custom-${Date.now()}`,
       title: `${tpl.title} (Personalizado)`,
       isCustom: true,
-      author: 'Prof. Gianluca Marinho (CREF 112001-G/SP)',
+      author: 'Equipe Técnica GL PRO FIT',
       createdAt: new Date().toISOString().slice(0, 10)
     };
     setEditingTemplate(cloned);

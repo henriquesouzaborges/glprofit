@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Users, 
   Kanban as KanbanIcon, 
@@ -8,7 +8,8 @@ import {
   Plus, 
   Share2
 } from 'lucide-react';
-import { Lead, LeadStage, CrmSubTab, CrmActivity, CrmAutomation, SatisfactionSurveyResponse } from '../../types';
+import { Lead, LeadStage, CrmSubTab, CrmActivity, CrmAutomation, SatisfactionSurveyResponse, SystemUser } from '../../types';
+import { getCompanyStaffUsers, getStaffRoleLabel } from '../../services/userService';
 import { CrmLeadsView } from './crm/CrmLeadsView';
 import { CrmKanbanView } from './crm/CrmKanbanView';
 import { CrmAtividadesView } from './crm/CrmAtividadesView';
@@ -33,6 +34,7 @@ interface CrmTabProps {
   surveys?: SatisfactionSurveyResponse[];
   onAddSurveyResponse?: (resp: SatisfactionSurveyResponse) => void;
   onResolveSurvey?: (id: string) => void;
+  currentUser?: SystemUser | null;
 }
 
 export const CrmTab: React.FC<CrmTabProps> = ({
@@ -52,10 +54,27 @@ export const CrmTab: React.FC<CrmTabProps> = ({
   onAddAutomation = () => {},
   surveys = [],
   onAddSurveyResponse = () => {},
-  onResolveSurvey = () => {}
+  onResolveSurvey = () => {},
+  currentUser
 }) => {
   const [internalSubTab, setInternalSubTab] = useState<CrmSubTab>('leads');
   const activeSubTab = externalSubTab || internalSubTab;
+
+  const [teamSyncTick, setTeamSyncTick] = useState(0);
+  useEffect(() => {
+    const refreshTeam = () => setTeamSyncTick(t => t + 1);
+    window.addEventListener('glprofit_system_users_updated', refreshTeam);
+    window.addEventListener('storage', refreshTeam);
+    return () => {
+      window.removeEventListener('glprofit_system_users_updated', refreshTeam);
+      window.removeEventListener('storage', refreshTeam);
+    };
+  }, []);
+
+  const activeStaffUsers = useMemo(
+    () => getCompanyStaffUsers(currentUser, { includeInactive: false }),
+    [currentUser, teamSyncTick]
+  );
 
   const handleSubTabSelect = (tab: CrmSubTab) => {
     if (onSubTabChange) {
@@ -72,9 +91,19 @@ export const CrmTab: React.FC<CrmTabProps> = ({
   const [email, setEmail] = useState('');
   const [interest, setInterest] = useState('Musculação e Hipertrofia');
   const [source, setSource] = useState('Instagram Ads');
-  const [assignedTo, setAssignedTo] = useState('Ana Beatriz');
-  const [valueExpected, setValueExpected] = useState('119.90');
+  const [assignedTo, setAssignedTo] = useState(() => activeStaffUsers[0]?.name || 'Equipe Comercial');
+  const [valueExpected, setValueExpected] = useState('');
   const [notes, setNotes] = useState('');
+
+  useEffect(() => {
+    const firstActive = activeStaffUsers[0]?.name || 'Equipe Comercial';
+    const isStillValid =
+      assignedTo === 'Equipe Comercial' ||
+      activeStaffUsers.some(u => u.name === assignedTo);
+    if (!assignedTo || !isStillValid) {
+      setAssignedTo(firstActive);
+    }
+  }, [activeStaffUsers, assignedTo]);
 
   const handleCreateLead = (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,7 +119,7 @@ export const CrmTab: React.FC<CrmTabProps> = ({
       notes,
       source,
       assignedTo,
-      valueExpected: parseFloat(valueExpected) || 119.90,
+      valueExpected: parseFloat(valueExpected) || 0,
       createdAt: 'Hoje às ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       lastContact: 'Agora mesmo'
     };
@@ -176,6 +205,7 @@ export const CrmTab: React.FC<CrmTabProps> = ({
             onAddLead={onAddLead}
             onConvertLeadToStudent={onConvertLeadToStudent}
             onOpenNewLeadModal={() => setShowAddLeadModal(true)}
+            currentUser={currentUser}
           />
         )}
 
@@ -195,6 +225,7 @@ export const CrmTab: React.FC<CrmTabProps> = ({
             onToggleActivityStatus={onToggleActivityStatus}
             onAddActivity={onAddActivity}
             onDeleteActivity={onDeleteActivity}
+            currentUser={currentUser}
           />
         )}
 
@@ -296,11 +327,14 @@ export const CrmTab: React.FC<CrmTabProps> = ({
                   <select
                     value={assignedTo}
                     onChange={(e) => setAssignedTo(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-blue-500 focus:outline-hidden"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-blue-500 focus:outline-hidden bg-white"
                   >
-                    <option value="Ana Beatriz">Ana Beatriz (Comercial)</option>
-                    <option value="Gianluca M.">Gianluca Marinho (Gerência)</option>
-                    <option value="Recepção VB">Recepção Geral</option>
+                    {activeStaffUsers.map((u) => (
+                      <option key={u.id} value={u.name}>
+                        {u.name} — {getStaffRoleLabel(u.role, u.department)}
+                      </option>
+                    ))}
+                    <option value="Equipe Comercial">Equipe Comercial</option>
                   </select>
                 </div>
               </div>
@@ -318,7 +352,6 @@ export const CrmTab: React.FC<CrmTabProps> = ({
                     <option value="Musculação e Hipertrofia">Musculação e Hipertrofia</option>
                     <option value="CrossFit e Perda de Peso">CrossFit e Perda de Peso</option>
                     <option value="Spinning e Pilates">Spinning e Pilates</option>
-                    <option value="Plano Anual Black VIP">Plano Anual Black VIP</option>
                     <option value="Muay Thai / Lutas">Muay Thai / Lutas</option>
                     <option value="Emagrecimento & Saúde">Emagrecimento & Saúde</option>
                   </select>

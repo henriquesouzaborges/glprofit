@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Users, 
   Search, 
@@ -12,8 +12,9 @@ import {
   Calendar,
   Share2
 } from 'lucide-react';
-import { Lead, LeadStage } from '../../../types';
+import { Lead, LeadStage, SystemUser } from '../../../types';
 import { formatCurrency, sendWhatsAppMessage } from '../../../utils';
+import { getCompanyStaffUsers } from '../../../services/userService';
 
 interface CrmLeadsViewProps {
   leads: Lead[];
@@ -22,6 +23,7 @@ interface CrmLeadsViewProps {
   onConvertLeadToStudent: (lead: Lead) => void;
   onOpenNewLeadModal: () => void;
   onOpenActivityModalForLead?: (lead: Lead) => void;
+  currentUser?: SystemUser | null;
 }
 
 export const CrmLeadsView: React.FC<CrmLeadsViewProps> = ({
@@ -29,11 +31,35 @@ export const CrmLeadsView: React.FC<CrmLeadsViewProps> = ({
   onUpdateLeadStage,
   onConvertLeadToStudent,
   onOpenNewLeadModal,
-  onOpenActivityModalForLead
+  onOpenActivityModalForLead,
+  currentUser
 }) => {
+  const [teamSyncTick, setTeamSyncTick] = useState(0);
+  useEffect(() => {
+    const refreshTeam = () => setTeamSyncTick(t => t + 1);
+    window.addEventListener('glprofit_system_users_updated', refreshTeam);
+    window.addEventListener('storage', refreshTeam);
+    return () => {
+      window.removeEventListener('glprofit_system_users_updated', refreshTeam);
+      window.removeEventListener('storage', refreshTeam);
+    };
+  }, []);
+
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStage, setSelectedStage] = useState<string>('todos');
   const [selectedSource, setSelectedSource] = useState<string>('todas');
+  const [selectedConsultant, setSelectedConsultant] = useState<string>('todos');
+
+  const consultantOptions = useMemo(() => {
+    const set = new Set<string>();
+    getCompanyStaffUsers(currentUser, { includeInactive: false }).forEach(u => {
+      if (u.name?.trim()) set.add(u.name.trim());
+    });
+    leads.forEach(l => {
+      if (l.assignedTo?.trim()) set.add(l.assignedTo.trim());
+    });
+    return Array.from(set);
+  }, [currentUser, leads, teamSyncTick]);
 
   // KPI Calculations
   const stats = useMemo(() => {
@@ -42,7 +68,7 @@ export const CrmLeadsView: React.FC<CrmLeadsViewProps> = ({
     const negociacao = leads.filter(l => l.stage === 'negociacao').length;
     const matriculados = leads.filter(l => l.stage === 'matriculado').length;
     const conversionRate = total > 0 ? ((matriculados / total) * 100).toFixed(1) : '0';
-    const totalPipelineValue = leads.reduce((acc, l) => acc + (l.valueExpected || 119.90), 0);
+    const totalPipelineValue = leads.reduce((acc, l) => acc + (Number(l.valueExpected) || 0), 0);
 
     return { total, novos, negociacao, matriculados, conversionRate, totalPipelineValue };
   }, [leads]);
@@ -67,10 +93,13 @@ export const CrmLeadsView: React.FC<CrmLeadsViewProps> = ({
       
       const matchStage = selectedStage === 'todos' || lead.stage === selectedStage;
       const matchSource = selectedSource === 'todas' || lead.source === selectedSource;
+      const matchConsultant =
+        selectedConsultant === 'todos' ||
+        (lead.assignedTo || 'Equipe Comercial').trim().toLowerCase() === selectedConsultant.trim().toLowerCase();
 
-      return matchSearch && matchStage && matchSource;
+      return matchSearch && matchStage && matchSource && matchConsultant;
     });
-  }, [leads, searchTerm, selectedStage, selectedSource]);
+  }, [leads, searchTerm, selectedStage, selectedSource, selectedConsultant]);
 
   const getStageBadge = (stage: LeadStage) => {
     switch (stage) {
@@ -98,7 +127,7 @@ export const CrmLeadsView: React.FC<CrmLeadsViewProps> = ({
       `"${l.source || 'Não especificado'}"`,
       `"${l.interest}"`,
       `"${l.stage}"`,
-      `"${l.valueExpected || 119.90}"`,
+      `"${Number(l.valueExpected) || 0}"`,
       `"${l.createdAt}"`
     ]);
 
@@ -106,7 +135,7 @@ export const CrmLeadsView: React.FC<CrmLeadsViewProps> = ({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `leads_vbsport_${new Date().toISOString().slice(0,10)}.csv`);
+    link.setAttribute("download", `leads_glprofit_${new Date().toISOString().slice(0,10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -230,12 +259,29 @@ export const CrmLeadsView: React.FC<CrmLeadsViewProps> = ({
             </select>
           </div>
 
-          {(searchTerm || selectedStage !== 'todos' || selectedSource !== 'todas') && (
+          {consultantOptions.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-500 font-medium">Consultor / Responsável:</span>
+              <select
+                value={selectedConsultant}
+                onChange={(e) => setSelectedConsultant(e.target.value)}
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 focus:border-blue-500 focus:outline-hidden"
+              >
+                <option value="todos">Toda a Equipe</option>
+                {consultantOptions.map(c => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {(searchTerm || selectedStage !== 'todos' || selectedSource !== 'todas' || selectedConsultant !== 'todos') && (
             <button
               onClick={() => {
                 setSearchTerm('');
                 setSelectedStage('todos');
                 setSelectedSource('todas');
+                setSelectedConsultant('todos');
               }}
               className="text-2xs text-blue-600 hover:underline ml-auto font-medium"
             >
@@ -320,7 +366,7 @@ export const CrmLeadsView: React.FC<CrmLeadsViewProps> = ({
                     {/* Valor Estimado */}
                     <td className="py-3 px-4">
                       <span className="font-semibold text-slate-900">
-                        {formatCurrency(lead.valueExpected || 119.90)}
+                        {formatCurrency(Number(lead.valueExpected) || 0)}
                       </span>
                       <span className="text-2xs text-slate-400 block">/mês recorrente</span>
                     </td>
@@ -333,7 +379,7 @@ export const CrmLeadsView: React.FC<CrmLeadsViewProps> = ({
 
                     {/* Consultor */}
                     <td className="py-3 px-4 text-2xs">
-                      <span className="font-medium text-slate-700">{lead.assignedTo || 'Recepção VB'}</span>
+                      <span className="font-medium text-slate-700">{lead.assignedTo || 'Equipe Comercial'}</span>
                     </td>
 
                     {/* Ações */}

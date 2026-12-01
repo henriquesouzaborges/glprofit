@@ -383,7 +383,16 @@ export const EnviarLinkCadastroModal: React.FC<EnviarLinkCadastroModalProps> = (
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-800 bg-white focus:border-blue-500 focus:outline-hidden"
               >
                 <option value="">O aluno escolhe na matrícula</option>
-                {plans.map(plan => (
+                {plans
+                  .filter((plan) => {
+                    if (plan.ativo === false || plan.active === false) return false;
+                    const planOwner = plan.empresaId || plan.companyId;
+                    if (!activeCompany?.id || activeCompany.id === MATRIX_UNIT_COMPANY_ID) {
+                      return !planOwner || planOwner === MATRIX_UNIT_COMPANY_ID;
+                    }
+                    return planOwner === activeCompany.id;
+                  })
+                  .map(plan => (
                   <option key={plan.id} value={plan.id}>
                     {plan.name}
                   </option>

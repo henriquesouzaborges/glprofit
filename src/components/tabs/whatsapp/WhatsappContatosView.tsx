@@ -65,7 +65,7 @@ export const WhatsappContatosView: React.FC<WhatsappContatosViewProps> = ({
       lastMessageTime: 'Agora',
       status: 'atendimento',
       queue: 'geral',
-      assignedTo: 'juliana',
+      assignedTo: 'geral',
       tags: [tag, 'Agenda WhatsApp'],
       pipelineStage: 'novos'
     });
@@ -163,7 +163,7 @@ export const WhatsappContatosView: React.FC<WhatsappContatosViewProps> = ({
                   </td>
 
                   <td className="p-3 text-slate-700">
-                    {chat.studentPlan || 'Aluno VB SPORT'}
+                    {chat.studentPlan || 'Aluno'}
                   </td>
 
                   <td className="p-3">

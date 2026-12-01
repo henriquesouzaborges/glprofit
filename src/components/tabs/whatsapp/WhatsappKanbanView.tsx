@@ -35,7 +35,7 @@ export const WhatsappKanbanView: React.FC<WhatsappKanbanViewProps> = ({
   const [showAddModal, setShowAddModal] = useState(false);
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
-  const [newPlan, setNewPlan] = useState('Plano Anual Black VIP');
+  const [newPlan, setNewPlan] = useState('');
   const [newStage, setNewStage] = useState<'novos' | 'experimental' | 'proposta' | 'fechamento' | 'posvenda'>('novos');
   const [newEtiqueta, setNewEtiqueta] = useState<string>('Lead Quente');
 
@@ -85,7 +85,7 @@ export const WhatsappKanbanView: React.FC<WhatsappKanbanViewProps> = ({
       lastMessageTime: 'Agora',
       status: 'aguardando',
       queue: 'comercial',
-      assignedTo: 'carlos',
+      assignedTo: 'comercial',
       tags: newEtiqueta ? [newEtiqueta] : ['Novo Lead'],
       pipelineStage: newStage,
       studentPlan: newPlan
@@ -123,7 +123,7 @@ export const WhatsappKanbanView: React.FC<WhatsappKanbanViewProps> = ({
             </span>
           </h3>
           <p className="text-xs text-slate-500">
-            Acompanhe a evolução de leads do WhatsApp até o fechamento da matrícula na VB SPORT
+            Acompanhe a evolução de leads do WhatsApp até o fechamento da matrícula
           </p>
         </div>
 
@@ -371,7 +371,7 @@ export const WhatsappKanbanView: React.FC<WhatsappKanbanViewProps> = ({
                 <label className="font-semibold text-slate-700 block mb-1">Plano ou Modalidade de Interesse</label>
                 <input
                   type="text"
-                  placeholder="Ex: Plano Anual Black VIP ou Beach Tennis"
+                  placeholder="Ex: Musculação ou Beach Tennis"
                   value={newPlan}
                   onChange={(e) => setNewPlan(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 p-2 focus:border-blue-500 focus:outline-hidden"

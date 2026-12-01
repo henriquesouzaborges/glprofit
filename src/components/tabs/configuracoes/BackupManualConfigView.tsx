@@ -38,7 +38,7 @@ import {
   PayRecurringCharge, 
   PaymentLink 
 } from '../../../types';
-import { getSystemUsers } from '../../../services/userService';
+import { getScopedSystemUsers } from '../../../services/userService';
 import { SYSTEM_VERSION_INFO } from '../../../version';
 import { 
   subscribeDatabaseStatus, 
@@ -177,7 +177,7 @@ export const BackupManualConfigView: React.FC<BackupManualConfigViewProps> = ({
       } catch { return []; }
     })();
 
-    const usersList: SystemUser[] = getSystemUsers();
+    const usersList: SystemUser[] = getScopedSystemUsers(currentUser);
 
     return {
       students,

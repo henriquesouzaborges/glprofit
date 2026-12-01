@@ -25,8 +25,8 @@ import {
   Activity,
   AlertCircle
 } from 'lucide-react';
-import { WorkoutPlan, ExerciseItem, Student } from '../../../types';
-import { INITIAL_STUDENTS, INITIAL_WORKOUTS } from '../../../mockData';
+import { WorkoutPlan, ExerciseItem, Student, ExerciseLoadLog, SystemUser } from '../../../types';
+import { workoutService } from '../../../services/workoutService';
 
 interface TreinoDoDiaViewProps {
   workout?: WorkoutPlan | null;
@@ -34,6 +34,9 @@ interface TreinoDoDiaViewProps {
   workouts?: WorkoutPlan[];
   onSelectWorkout?: (workout: WorkoutPlan) => void;
   onOpenPrescriptionModal?: (student?: Student) => void;
+  isStudentMode?: boolean;
+  currentUser?: SystemUser | null;
+  onCompleteWorkoutLogs?: (logs: ExerciseLoadLog[]) => void;
 }
 
 export const TreinoDoDiaView: React.FC<TreinoDoDiaViewProps> = ({ 
@@ -41,16 +44,13 @@ export const TreinoDoDiaView: React.FC<TreinoDoDiaViewProps> = ({
   students: propStudents = [],
   workouts: propWorkouts = [],
   onSelectWorkout,
-  onOpenPrescriptionModal
+  onOpenPrescriptionModal,
+  isStudentMode = false,
+  currentUser,
+  onCompleteWorkoutLogs
 }) => {
-  // Safe fallbacks to sample data if empty
-  const allStudents = useMemo(() => {
-    return (propStudents && propStudents.length > 0) ? propStudents : INITIAL_STUDENTS;
-  }, [propStudents]);
-
-  const allWorkouts = useMemo(() => {
-    return (propWorkouts && propWorkouts.length > 0) ? propWorkouts : INITIAL_WORKOUTS;
-  }, [propWorkouts]);
+  const allStudents = useMemo(() => propStudents || [], [propStudents]);
+  const allWorkouts = useMemo(() => propWorkouts || [], [propWorkouts]);
 
   // Active workout state
   const [activeWorkout, setActiveWorkout] = useState<WorkoutPlan | null>(() => {
@@ -60,10 +60,14 @@ export const TreinoDoDiaView: React.FC<TreinoDoDiaViewProps> = ({
 
   // Keep in sync with incoming prop
   useEffect(() => {
-    if (propWorkout) {
+    if (isStudentMode) {
+      setActiveWorkout(propWorkout || allWorkouts[0] || null);
+    } else if (propWorkout) {
       setActiveWorkout(propWorkout);
+    } else if (!propWorkout && allWorkouts.length === 0) {
+      setActiveWorkout(null);
     }
-  }, [propWorkout]);
+  }, [propWorkout, isStudentMode, allWorkouts]);
 
   // Student selection modal & filters
   const [isStudentModalOpen, setIsStudentModalOpen] = useState(false);
@@ -85,6 +89,7 @@ export const TreinoDoDiaView: React.FC<TreinoDoDiaViewProps> = ({
 
   // Workout Completion State
   const [isWorkoutCompleted, setIsWorkoutCompleted] = useState(false);
+  const [completedLoadsCount, setCompletedLoadsCount] = useState(0);
 
   const activeSplit = activeWorkout?.splits[selectedSplitIdx] || activeWorkout?.splits[0];
 
@@ -155,6 +160,73 @@ export const TreinoDoDiaView: React.FC<TreinoDoDiaViewProps> = ({
   };
 
   const handleFinishWorkout = () => {
+    if (isWorkoutCompleted || !activeWorkout || !activeSplit) return;
+
+    const matchedStudent = allStudents.find(s => s.id === activeWorkout.studentId);
+    const resolvedCompanyId =
+      activeWorkout.companyId ||
+      activeWorkout.empresaId ||
+      matchedStudent?.companyId ||
+      matchedStudent?.empresaId ||
+      currentUser?.companyId ||
+      currentUser?.empresaId;
+    const resolvedStudentUserId =
+      activeWorkout.studentUserId ||
+      matchedStudent?.registeredUserId ||
+      (isStudentMode ? currentUser?.id : undefined);
+
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const completedIso = new Date().toISOString();
+
+    const completedLogs: ExerciseLoadLog[] = [];
+    (activeSplit.exercises || []).forEach((ex, idx) => {
+      const typedWeight = exerciseLoads[ex.id];
+      const finalWeightKg =
+        typedWeight !== undefined && typedWeight > 0
+          ? Number(typedWeight)
+          : Number(ex.weightKg || 0);
+
+      if (finalWeightKg <= 0) return;
+
+      const parsedReps = Math.max(
+        1,
+        parseInt(String(ex.reps || '10').match(/\d+/)?.[0] || '10', 10) || 10
+      );
+      const estimated1RM =
+        parsedReps <= 1
+          ? finalWeightKg
+          : Math.round(finalWeightKg * (1 + 0.0333 * parsedReps) * 10) / 10;
+
+      completedLogs.push({
+        id: `log-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        studentId: activeWorkout.studentId,
+        studentUserId: resolvedStudentUserId,
+        companyId: resolvedCompanyId,
+        empresaId: resolvedCompanyId,
+        workoutId: activeWorkout.id,
+        workoutTitle: activeWorkout.title,
+        splitName: activeSplit.name,
+        exerciseId: ex.id,
+        exerciseName: ex.name,
+        date: todayDate,
+        completedAt: completedIso,
+        weightKg: finalWeightKg,
+        reps: parsedReps,
+        setsCompleted: completedSets[ex.id] || ex.sets || 1,
+        estimated1RM,
+        source: 'treino_do_dia'
+      });
+    });
+
+    if (completedLogs.length > 0) {
+      if (onCompleteWorkoutLogs) {
+        onCompleteWorkoutLogs(completedLogs);
+      } else {
+        workoutService.recordCompletedWorkoutLogs(completedLogs);
+      }
+    }
+
+    setCompletedLoadsCount(completedLogs.length);
     setIsWorkoutCompleted(true);
     playBeep();
   };
@@ -169,6 +241,7 @@ export const TreinoDoDiaView: React.FC<TreinoDoDiaViewProps> = ({
     setCompletedSets({});
     setExerciseLoads({});
     setIsWorkoutCompleted(false);
+    setCompletedLoadsCount(0);
     setIsTimerRunning(false);
     setTimeLeft(chosenWorkout.splits[0]?.exercises[0]?.restSec || 60);
     setIsStudentModalOpen(false);
@@ -262,21 +335,23 @@ export const TreinoDoDiaView: React.FC<TreinoDoDiaViewProps> = ({
             )}
           </div>
 
-          {/* Action Button: SELECIONAR ALUNO (Requested feature) */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setStudentSearchQuery('');
-                setIsStudentModalOpen(true);
-              }}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-extrabold text-xs shadow-md hover:shadow-lg transition-all active:scale-98"
-            >
-              <UserCheck className="w-4 h-4 text-blue-600" />
-              <span>{activeWorkout ? 'Trocar / Selecionar Aluno' : 'Selecionar Aluno'}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-            </button>
-          </div>
+          {/* Action Button: SELECIONAR ALUNO (oculto no sistema exclusivo do aluno) */}
+          {!isStudentMode && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setStudentSearchQuery('');
+                  setIsStudentModalOpen(true);
+                }}
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-extrabold text-xs shadow-md hover:shadow-lg transition-all active:scale-98"
+              >
+                <UserCheck className="w-4 h-4 text-blue-600" />
+                <span>{activeWorkout ? 'Trocar / Selecionar Aluno' : 'Selecionar Aluno'}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+            </div>
+          )}
 
         </div>
 
@@ -315,31 +390,47 @@ export const TreinoDoDiaView: React.FC<TreinoDoDiaViewProps> = ({
 
       {/* Main Content Area */}
       {!activeWorkout ? (
-        /* Empty State when no workout is selected */
-        <div className="p-12 text-center rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-4">
-          <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 mx-auto flex items-center justify-center">
-            <Users className="w-8 h-8 text-blue-600" />
+        isStudentMode ? (
+          <div className="p-10 text-center rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
+            <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 mx-auto flex items-center justify-center">
+              <Dumbbell className="w-7 h-7 text-blue-600" />
+            </div>
+            <div className="max-w-md mx-auto space-y-1">
+              <h3 className="text-base font-bold text-slate-900">
+                Nenhuma Ficha de Treino Ativa no Momento
+              </h3>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Você ainda não possui um treino prescrito para hoje. Solicite ao seu professor ou à academia o cadastro da sua ficha de Treino do Dia.
+              </p>
+            </div>
           </div>
-          <div className="max-w-md mx-auto space-y-1">
-            <h3 className="text-base font-bold text-slate-900">
-              Nenhum Aluno Selecionado para o Treino do Dia
-            </h3>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              Clique no botão abaixo para selecionar qual aluno irá treinar agora. O sistema carregará a ficha ativa, divisões de séries, descanso sonoro e acompanhamento de cargas.
-            </p>
+        ) : (
+          /* Empty State when no workout is selected */
+          <div className="p-12 text-center rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-4">
+            <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 mx-auto flex items-center justify-center">
+              <Users className="w-8 h-8 text-blue-600" />
+            </div>
+            <div className="max-w-md mx-auto space-y-1">
+              <h3 className="text-base font-bold text-slate-900">
+                Nenhum Aluno Selecionado para o Treino do Dia
+              </h3>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Clique no botão abaixo para selecionar qual aluno irá treinar agora. O sistema carregará a ficha ativa, divisões de séries, descanso sonoro e acompanhamento de cargas.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setStudentSearchQuery('');
+                setIsStudentModalOpen(true);
+              }}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs shadow-md hover:bg-blue-500 transition-all active:scale-98"
+            >
+              <UserCheck className="w-4 h-4" />
+              <span>Selecionar Aluno Agora</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setStudentSearchQuery('');
-              setIsStudentModalOpen(true);
-            }}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs shadow-md hover:bg-blue-500 transition-all active:scale-98"
-          >
-            <UserCheck className="w-4 h-4" />
-            <span>Selecionar Aluno Agora</span>
-          </button>
-        </div>
+        )
       ) : (
         /* Active Workout Tracker & Timer Grid */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -478,11 +569,16 @@ export const TreinoDoDiaView: React.FC<TreinoDoDiaViewProps> = ({
             <div className="pt-2">
               <button
                 type="button"
+                disabled={isWorkoutCompleted}
                 onClick={handleFinishWorkout}
-                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2 active:scale-98"
+                className={`w-full py-3.5 rounded-xl font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2 ${
+                  isWorkoutCompleted
+                    ? 'bg-emerald-700 text-white opacity-90 cursor-default'
+                    : 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white active:scale-98 cursor-pointer'
+                }`}
               >
                 <Trophy className="w-5 h-5" />
-                <span>Concluir Treino de Hoje</span>
+                <span>{isWorkoutCompleted ? 'Treino Concluído Hoje' : 'Concluir Treino de Hoje'}</span>
               </button>
             </div>
 
@@ -493,7 +589,9 @@ export const TreinoDoDiaView: React.FC<TreinoDoDiaViewProps> = ({
                   Parabéns! Treino Finalizado com Sucesso!
                 </div>
                 <p className="text-xs text-emerald-700">
-                  Os registros de carga e as repetições realizadas foram registradas para a ficha de {activeWorkout.studentName}.
+                  {completedLoadsCount > 0
+                    ? `${completedLoadsCount} exercício(s) com carga e 1RM estimado foram gravados no Controle de Carga de ${activeWorkout.studentName}.`
+                    : `Treino concluído e registrado para ${activeWorkout.studentName}.`}
                 </p>
               </div>
             )}

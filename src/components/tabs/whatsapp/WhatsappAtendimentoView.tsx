@@ -34,6 +34,7 @@ interface WhatsappAtendimentoViewProps {
   chats: WhatsappChat[];
   messages: Record<string, WhatsappMessage[]>;
   selectedChatId?: string;
+  currentUserName?: string;
   onSelectChat?: (chatId: string) => void;
   onSendMessage: (chatId: string, text: string) => void;
   onUpdateChatStatus: (chatId: string, status: 'aguardando' | 'atendimento' | 'finalizado') => void;
@@ -49,6 +50,7 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
   chats,
   messages,
   selectedChatId: externalSelectedChatId,
+  currentUserName,
   onSelectChat,
   onSendMessage,
   onUpdateChatStatus,
@@ -68,6 +70,7 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
   const [showQuickRepliesModal, setShowQuickRepliesModal] = useState(false);
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [showDetailsPanel, setShowDetailsPanel] = useState(true);
+  const [inlineNotice, setInlineNotice] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   // Sync external selection
@@ -135,11 +138,11 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
           <span className="font-bold text-xs uppercase tracking-wider text-emerald-400">
             Central WhatsApp Live
           </span>
-          <span className="text-slate-400 text-xs">• VB SPORT (+55 11 98765-4321)</span>
+          <span className="text-slate-400 text-xs">• Atendimento Integrado</span>
         </div>
         <div className="flex items-center gap-3 text-xs">
           <span className="text-slate-300">
-            Atendente Ativo: <strong className="text-white">Juliana Silva (Recepção)</strong>
+            Atendente Ativo: <strong className="text-white">{currentUserName || 'Equipe'}</strong>
           </span>
           <button
             onClick={() => setShowQuickRepliesModal(true)}
@@ -425,7 +428,7 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
                       {/* Sender label */}
                       <div className="flex items-center justify-between gap-3 text-[10px] font-bold mb-1 opacity-80">
                         <span>
-                          {isBot ? '🤖 VB SPORT IA (Robô)' : isMe ? (msg.senderName || 'Você') : selectedChat.contactName}
+                          {isBot ? '🤖 Assistente IA (Robô)' : isMe ? (msg.senderName || 'Você') : selectedChat.contactName}
                         </span>
                         <span>{msg.timestamp}</span>
                       </div>
@@ -452,6 +455,12 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
               <div ref={messagesEndRef} />
             </div>
 
+            {inlineNotice && (
+              <div className="mx-3 mb-2 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-white">
+                {inlineNotice}
+              </div>
+            )}
+
             {/* Input Bar */}
             <div className="p-3 bg-white border-t border-slate-200 flex items-center gap-2 shrink-0">
               <button
@@ -465,7 +474,10 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
 
               <button
                 type="button"
-                onClick={() => alert("Envio de anexo/imagem pronto para seleção de arquivo da academia.")}
+                onClick={() => {
+                  setInlineNotice('Envio de anexo/imagem disponível após ativação do canal na Fase 2.');
+                  setTimeout(() => setInlineNotice(null), 3000);
+                }}
                 className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
                 title="Anexar arquivo ou foto"
               >
@@ -509,7 +521,7 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
           </div>
         )}
 
-        {/* Right Column: Contact Details / Ficha VB SPORT */}
+        {/* Right Column: Contact Details */}
         {showDetailsPanel && selectedChat && (
           <div className="w-72 lg:w-80 border-l border-slate-200 bg-white p-4 overflow-y-auto space-y-4 shrink-0">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -546,7 +558,7 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
                 <div className="text-[10px] font-bold uppercase text-slate-400">Plano / Interesse</div>
                 <div className="font-semibold text-slate-900">
-                  {selectedChat.studentPlan || 'Aluno Matriculado na VB SPORT'}
+                  {selectedChat.studentPlan || 'Aluno Matriculado'}
                 </div>
               </div>
 
@@ -573,7 +585,7 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
               <div className="text-[10px] font-bold uppercase text-slate-400">Ações Rápidas</div>
               <button
                 onClick={() => {
-                  setInputText(`Olá ${selectedChat.contactName}! Segue nossa chave PIX oficial da VB SPORT para regularização: financeiro@vbsport.com.br`);
+                  setInputText(`Olá ${selectedChat.contactName}! Segue nossa chave PIX oficial para regularização: financeiro@glprofit.com.br`);
                 }}
                 className="w-full flex items-center justify-between p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700"
               >
@@ -688,7 +700,7 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
                 rows={3}
                 defaultValue={selectedChat.notes || ''}
                 onBlur={(e) => onSaveNotes(selectedChat.id, e.target.value)}
-                placeholder="Observações que apenas a equipe da VB SPORT consegue ler..."
+                placeholder="Observações que apenas a equipe consegue ler..."
                 className="w-full rounded-lg border border-slate-200 p-2 text-xs focus:border-blue-500 focus:outline-hidden bg-amber-50/40 text-slate-700 leading-relaxed"
               />
               <p className="text-[10px] text-slate-400">Salvo automaticamente ao clicar fora.</p>
@@ -704,7 +716,7 @@ export const WhatsappAtendimentoView: React.FC<WhatsappAtendimentoViewProps> = (
             <div className="flex items-center justify-between p-4 border-b border-slate-200 bg-slate-50">
               <div className="flex items-center gap-2">
                 <Zap className="h-4 w-4 text-blue-700" />
-                <h3 className="text-sm font-bold text-slate-900">Respostas Rápidas VB SPORT</h3>
+                <h3 className="text-sm font-bold text-slate-900">Respostas Rápidas</h3>
               </div>
               <button
                 onClick={() => setShowQuickRepliesModal(false)}

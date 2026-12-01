@@ -12,6 +12,10 @@ import {
   Maximize2
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface PerimetriaViewProps {
   student: Student;
@@ -29,7 +33,7 @@ export const PerimetriaView: React.FC<PerimetriaViewProps> = ({
   const STORAGE_KEY = `glprofit_perimetria_${student?.id || 'default'}`;
 
   const [evaluationDate, setEvaluationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [evaluator, setEvaluator] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [evaluator, setEvaluator] = useState('Avaliador Responsável');
   const [gender, setGender] = useState<'masculino' | 'feminino'>('masculino');
   const [heightCm, setHeightCm] = useState<number>(() => initialHeightCm || 175);
   const [weightKg, setWeightKg] = useState<number>(() => initialWeightKg || 76.0);
@@ -81,32 +85,40 @@ export const PerimetriaView: React.FC<PerimetriaViewProps> = ({
   const [notes, setNotes] = useState('Excelente simetria bilateral de membros superiores e inferiores. Diferença máxima menor que 0.5 cm.');
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Carrega medições salvas
+  // Carrega medições salvas e sincroniza com Firestore
   useEffect(() => {
+    const applyParsed = (parsed: any) => {
+      if (!parsed) return;
+      if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
+      if (parsed.evaluator) setEvaluator(parsed.evaluator);
+      if (parsed.gender) setGender(parsed.gender);
+      if (initialHeightCm !== undefined && initialHeightCm > 0) {
+        setHeightCm(initialHeightCm);
+      } else if (parsed.heightCm) {
+        setHeightCm(parsed.heightCm);
+      }
+      if (initialWeightKg !== undefined && initialWeightKg > 0) {
+        setWeightKg(initialWeightKg);
+      } else if (parsed.weightKg) {
+        setWeightKg(parsed.weightKg);
+      }
+      if (parsed.measures) setMeasures(parsed.measures);
+      if (parsed.notes) setNotes(parsed.notes);
+    };
+
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
-        if (parsed.evaluator) setEvaluator(parsed.evaluator);
-        if (parsed.gender) setGender(parsed.gender);
-        if (initialHeightCm !== undefined && initialHeightCm > 0) {
-          setHeightCm(initialHeightCm);
-        } else if (parsed.heightCm) {
-          setHeightCm(parsed.heightCm);
-        }
-        if (initialWeightKg !== undefined && initialWeightKg > 0) {
-          setWeightKg(initialWeightKg);
-        } else if (parsed.weightKg) {
-          setWeightKg(parsed.weightKg);
-        }
-        if (parsed.measures) setMeasures(parsed.measures);
-        if (parsed.notes) setNotes(parsed.notes);
-      }
+      if (saved) applyParsed(JSON.parse(saved));
     } catch {
       // Ignora erro
     }
-  }, [STORAGE_KEY]);
+
+    const unsub = subscribeAssessmentSubRecord('perimetria', student?.id || '', applyParsed, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY
+    });
+    return () => unsub();
+  }, [STORAGE_KEY, student?.id, student?.companyId, student?.empresaId]);
 
   const handleMeasureChange = (field: string, val: number) => {
     setMeasures(prev => ({
@@ -177,7 +189,9 @@ export const PerimetriaView: React.FC<PerimetriaViewProps> = ({
       savedAt: new Date().toISOString()
     };
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    void saveAssessmentSubRecord('perimetria', student, payload, {
+      localStorageKey: STORAGE_KEY
+    });
     if (onSave) onSave(payload);
 
     setSavedSuccess(true);

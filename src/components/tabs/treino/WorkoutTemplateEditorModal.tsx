@@ -72,7 +72,7 @@ export const WorkoutTemplateEditorModal: React.FC<WorkoutTemplateEditorModalProp
   const [level, setLevel] = useState<WorkoutTemplate['level']>('Intermediário');
   const [objective, setObjective] = useState('');
   const [description, setDescription] = useState('');
-  const [author, setAuthor] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [author, setAuthor] = useState('Equipe Técnica GL PRO FIT');
   
   const [splits, setSplits] = useState<WorkoutSplit[]>([]);
   const [activeSplitIndex, setActiveSplitIndex] = useState(0);
@@ -88,7 +88,7 @@ export const WorkoutTemplateEditorModal: React.FC<WorkoutTemplateEditorModalProp
         setLevel(initialTemplate.level);
         setObjective(initialTemplate.objective);
         setDescription(initialTemplate.description);
-        setAuthor(initialTemplate.author || 'Prof. Gianluca Marinho (CREF 112001-G/SP)');
+        setAuthor(initialTemplate.author || 'Equipe Técnica GL PRO FIT');
         setSplits(JSON.parse(JSON.stringify(initialTemplate.splits)));
       } else {
         // Fresh new template draft
@@ -97,7 +97,7 @@ export const WorkoutTemplateEditorModal: React.FC<WorkoutTemplateEditorModalProp
         setLevel('Intermediário');
         setObjective('');
         setDescription('');
-        setAuthor('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+        setAuthor('Equipe Técnica GL PRO FIT');
         setSplits([
           {
             name: 'Treino A - Peitoral e Tríceps',
@@ -300,7 +300,7 @@ export const WorkoutTemplateEditorModal: React.FC<WorkoutTemplateEditorModalProp
       description: description.trim() || `Modelo de treino ${category} desenvolvido para nível ${level}.`,
       splits,
       isCustom: true,
-      author: author.trim() || 'Prof. Gianluca Marinho',
+      author: author.trim() || 'Equipe Técnica GL PRO FIT',
       createdAt: initialTemplate?.createdAt || new Date().toISOString().slice(0, 10)
     };
 

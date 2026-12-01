@@ -25,6 +25,10 @@ import {
   Check
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface AnamneseViewProps {
   student: Student;
@@ -187,7 +191,7 @@ export const AnamneseView: React.FC<AnamneseViewProps> = ({ student, onSave }) =
 
   const [parqAnswers, setParqAnswers] = useState(DEFAULT_PARQ);
   const [evaluationDate, setEvaluationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [evaluatorName, setEvaluatorName] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [evaluatorName, setEvaluatorName] = useState('Avaliador Responsável');
   
   // Histórico Clínico
   const [conditions, setConditions] = useState<string[]>([]);
@@ -237,36 +241,44 @@ export const AnamneseView: React.FC<AnamneseViewProps> = ({ student, onSave }) =
   const [newQuestionCategory, setNewQuestionCategory] = useState('Geral');
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Carrega anamnese salva do localStorage
+  // Carrega anamnese salva do localStorage e sincroniza com Firestore em tempo real
   useEffect(() => {
+    const applyParsed = (parsed: any) => {
+      if (!parsed) return;
+      if (parsed.parqAnswers) setParqAnswers(parsed.parqAnswers);
+      if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
+      if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
+      if (parsed.conditions) setConditions(parsed.conditions);
+      if (parsed.medications) setMedications(parsed.medications);
+      if (parsed.surgeries) setSurgeries(parsed.surgeries);
+      if (parsed.allergies) setAllergies(parsed.allergies);
+      if (parsed.smoking) setSmoking(parsed.smoking);
+      if (parsed.alcohol) setAlcohol(parsed.alcohol);
+      if (parsed.sleepHours) setSleepHours(parsed.sleepHours);
+      if (parsed.stressLevel !== undefined) setStressLevel(parsed.stressLevel);
+      if (parsed.physicalActivityLevel) setPhysicalActivityLevel(parsed.physicalActivityLevel);
+      if (parsed.mainGoal) setMainGoal(parsed.mainGoal);
+      if (parsed.secondaryGoals) setSecondaryGoals(parsed.secondaryGoals);
+      if (parsed.targetFrequency) setTargetFrequency(parsed.targetFrequency);
+      if (parsed.preferredShift) setPreferredShift(parsed.preferredShift);
+      if (parsed.sessionDuration) setSessionDuration(parsed.sessionDuration);
+      if (parsed.clinicalNotes) setClinicalNotes(parsed.clinicalNotes);
+      if (parsed.customQuestions) setCustomQuestions(parsed.customQuestions);
+    };
+
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.parqAnswers) setParqAnswers(parsed.parqAnswers);
-        if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
-        if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
-        if (parsed.conditions) setConditions(parsed.conditions);
-        if (parsed.medications) setMedications(parsed.medications);
-        if (parsed.surgeries) setSurgeries(parsed.surgeries);
-        if (parsed.allergies) setAllergies(parsed.allergies);
-        if (parsed.smoking) setSmoking(parsed.smoking);
-        if (parsed.alcohol) setAlcohol(parsed.alcohol);
-        if (parsed.sleepHours) setSleepHours(parsed.sleepHours);
-        if (parsed.stressLevel !== undefined) setStressLevel(parsed.stressLevel);
-        if (parsed.physicalActivityLevel) setPhysicalActivityLevel(parsed.physicalActivityLevel);
-        if (parsed.mainGoal) setMainGoal(parsed.mainGoal);
-        if (parsed.secondaryGoals) setSecondaryGoals(parsed.secondaryGoals);
-        if (parsed.targetFrequency) setTargetFrequency(parsed.targetFrequency);
-        if (parsed.preferredShift) setPreferredShift(parsed.preferredShift);
-        if (parsed.sessionDuration) setSessionDuration(parsed.sessionDuration);
-        if (parsed.clinicalNotes) setClinicalNotes(parsed.clinicalNotes);
-        if (parsed.customQuestions) setCustomQuestions(parsed.customQuestions);
-      }
+      if (saved) applyParsed(JSON.parse(saved));
     } catch {
       // Ignora erro de parse
     }
-  }, [STORAGE_KEY]);
+
+    const unsub = subscribeAssessmentSubRecord('anamnese', student?.id || '', applyParsed, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY
+    });
+    return () => unsub();
+  }, [STORAGE_KEY, student?.id, student?.companyId, student?.empresaId]);
 
   const hasParqRisk = parqAnswers.some(q => q.answer === true);
 
@@ -347,7 +359,9 @@ export const AnamneseView: React.FC<AnamneseViewProps> = ({ student, onSave }) =
       savedAt: new Date().toISOString()
     };
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    void saveAssessmentSubRecord('anamnese', student, payload, {
+      localStorageKey: STORAGE_KEY
+    });
     if (onSave) onSave(payload);
 
     setSavedSuccess(true);

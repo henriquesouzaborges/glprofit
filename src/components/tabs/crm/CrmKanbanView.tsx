@@ -130,7 +130,7 @@ export const CrmKanbanView: React.FC<CrmKanbanViewProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-3.5 overflow-x-auto pb-4 items-start">
         {stages.map((stage) => {
           const stageLeads = filteredLeads.filter(l => l.stage === stage.id);
-          const columnTotal = stageLeads.reduce((sum, l) => sum + (l.valueExpected || 119.90), 0);
+          const columnTotal = stageLeads.reduce((sum, l) => sum + (Number(l.valueExpected) || 0), 0);
 
           return (
             <div
@@ -186,7 +186,7 @@ export const CrmKanbanView: React.FC<CrmKanbanViewProps> = ({
 
                           <div className="text-right shrink-0">
                             <span className="text-2xs font-bold text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded">
-                              {formatCurrency(lead.valueExpected || 119.90)}
+                              {formatCurrency(Number(lead.valueExpected) || 0)}
                             </span>
                           </div>
                         </div>

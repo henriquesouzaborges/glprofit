@@ -1,0 +1,4 @@
+{
+  "summary":  "Registro técnico detalhado da versão v4.0.13 documentando a correção da inicialização do dev server na porta 3000 (leitura de --port/--host e desativação do servidor WebSocket HMR na porta 24678).",
+  "updatedAt":  "2026-11-23T14:40:26.931203554Z"
+}

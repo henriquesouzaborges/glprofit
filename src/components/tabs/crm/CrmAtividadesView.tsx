@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   CheckSquare, 
   Calendar, 
@@ -15,8 +15,9 @@ import {
   FileText,
   Users
 } from 'lucide-react';
-import { CrmActivity, Lead } from '../../../types';
+import { CrmActivity, Lead, SystemUser } from '../../../types';
 import { sendWhatsAppMessage } from '../../../utils';
+import { getCompanyStaffUsers, getStaffRoleLabel } from '../../../services/userService';
 
 interface CrmAtividadesViewProps {
   activities: CrmActivity[];
@@ -24,6 +25,7 @@ interface CrmAtividadesViewProps {
   onToggleActivityStatus: (activityId: string) => void;
   onAddActivity: (activity: CrmActivity) => void;
   onDeleteActivity: (activityId: string) => void;
+  currentUser?: SystemUser | null;
 }
 
 export const CrmAtividadesView: React.FC<CrmAtividadesViewProps> = ({
@@ -31,11 +33,40 @@ export const CrmAtividadesView: React.FC<CrmAtividadesViewProps> = ({
   leads,
   onToggleActivityStatus,
   onAddActivity,
-  onDeleteActivity
+  onDeleteActivity,
+  currentUser
 }) => {
+  const [teamSyncTick, setTeamSyncTick] = useState(0);
+  useEffect(() => {
+    const refreshTeam = () => setTeamSyncTick(t => t + 1);
+    window.addEventListener('glprofit_system_users_updated', refreshTeam);
+    window.addEventListener('storage', refreshTeam);
+    return () => {
+      window.removeEventListener('glprofit_system_users_updated', refreshTeam);
+      window.removeEventListener('storage', refreshTeam);
+    };
+  }, []);
+
+  const activeStaffUsers = useMemo(
+    () => getCompanyStaffUsers(currentUser, { includeInactive: false }),
+    [currentUser, teamSyncTick]
+  );
+
+  const responsibleFilterOptions = useMemo(() => {
+    const set = new Set<string>();
+    activeStaffUsers.forEach(u => {
+      if (u.name?.trim()) set.add(u.name.trim());
+    });
+    activities.forEach(a => {
+      if (a.assignedTo?.trim()) set.add(a.assignedTo.trim());
+    });
+    return Array.from(set);
+  }, [activeStaffUsers, activities]);
+
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'todos' | 'pendente' | 'concluida' | 'atrasada'>('todos');
   const [typeFilter, setTypeFilter] = useState<string>('todos');
+  const [responsibleFilter, setResponsibleFilter] = useState<string>('todos');
   const [showAddModal, setShowAddModal] = useState(false);
 
   // Form State
@@ -46,7 +77,17 @@ export const CrmAtividadesView: React.FC<CrmAtividadesViewProps> = ({
   const [description, setDescription] = useState('');
   const [dueDate, setDueDate] = useState('Hoje');
   const [dueTime, setDueTime] = useState('15:00');
-  const [assignedTo, setAssignedTo] = useState('Ana Beatriz');
+  const [assignedTo, setAssignedTo] = useState(() => activeStaffUsers[0]?.name || 'Equipe Comercial');
+
+  useEffect(() => {
+    const firstActive = activeStaffUsers[0]?.name || 'Equipe Comercial';
+    const isStillValid =
+      assignedTo === 'Equipe Comercial' ||
+      activeStaffUsers.some(u => u.name === assignedTo);
+    if (!assignedTo || !isStillValid) {
+      setAssignedTo(firstActive);
+    }
+  }, [activeStaffUsers, assignedTo]);
 
   // Stats
   const stats = useMemo(() => {
@@ -70,10 +111,13 @@ export const CrmAtividadesView: React.FC<CrmAtividadesViewProps> = ({
 
       const matchStatus = statusFilter === 'todos' || act.status === statusFilter;
       const matchType = typeFilter === 'todos' || act.type === typeFilter;
+      const matchResponsible =
+        responsibleFilter === 'todos' ||
+        (act.assignedTo || '').trim().toLowerCase() === responsibleFilter.trim().toLowerCase();
 
-      return matchSearch && matchStatus && matchType;
+      return matchSearch && matchStatus && matchType && matchResponsible;
     });
-  }, [activities, searchTerm, statusFilter, typeFilter]);
+  }, [activities, searchTerm, statusFilter, typeFilter, responsibleFilter]);
 
   const handleCreateActivity = (e: React.FormEvent) => {
     e.preventDefault();
@@ -235,21 +279,41 @@ export const CrmAtividadesView: React.FC<CrmAtividadesViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 ml-auto">
-            <span className="text-slate-500 font-medium">Tipo:</span>
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 focus:border-blue-500 focus:outline-hidden"
-            >
-              <option value="todos">Todos os tipos</option>
-              <option value="whatsapp">WhatsApp</option>
-              <option value="ligacao">Ligação</option>
-              <option value="aula_experimental">Aula Experimental</option>
-              <option value="visita">Visita</option>
-              <option value="followup">Follow-up</option>
-              <option value="proposta">Proposta</option>
-            </select>
+          <div className="flex items-center gap-2 ml-auto flex-wrap">
+            {responsibleFilterOptions.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500 font-medium">Responsável:</span>
+                <select
+                  value={responsibleFilter}
+                  onChange={(e) => setResponsibleFilter(e.target.value)}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 focus:border-blue-500 focus:outline-hidden"
+                >
+                  <option value="todos">Toda a Equipe</option>
+                  {responsibleFilterOptions.map((resp) => (
+                    <option key={resp} value={resp}>
+                      {resp}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-500 font-medium">Tipo:</span>
+              <select
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 focus:border-blue-500 focus:outline-hidden"
+              >
+                <option value="todos">Todos os tipos</option>
+                <option value="whatsapp">WhatsApp</option>
+                <option value="ligacao">Ligação</option>
+                <option value="aula_experimental">Aula Experimental</option>
+                <option value="visita">Visita</option>
+                <option value="followup">Follow-up</option>
+                <option value="proposta">Proposta</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>
@@ -471,11 +535,14 @@ export const CrmAtividadesView: React.FC<CrmAtividadesViewProps> = ({
                 <select
                   value={assignedTo}
                   onChange={(e) => setAssignedTo(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-blue-500 focus:outline-hidden"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-blue-500 focus:outline-hidden bg-white"
                 >
-                  <option value="Ana Beatriz">Ana Beatriz (Consultora Comercial)</option>
-                  <option value="Gianluca M.">Gianluca Marinho (Gerente Geral)</option>
-                  <option value="Recepção VB">Recepção Geral</option>
+                  {activeStaffUsers.map((u) => (
+                    <option key={u.id} value={u.name}>
+                      {u.name} — {getStaffRoleLabel(u.role, u.department)}
+                    </option>
+                  ))}
+                  <option value="Equipe Comercial">Equipe Comercial</option>
                 </select>
               </div>
 

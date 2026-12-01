@@ -28,6 +28,10 @@ import {
   Info
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface TestesCampoViewProps {
   student: Student;
@@ -88,7 +92,7 @@ export const TestesCampoView: React.FC<TestesCampoViewProps> = ({
 
   const [activeTab, setActiveTab] = useState<FieldTestTab>('yoyo');
   const [evaluationDate, setEvaluationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [evaluatorName, setEvaluatorName] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [evaluatorName, setEvaluatorName] = useState('Avaliador Responsável');
   const [modality, setModality] = useState<'CAMPO' | 'FUTSAL' | 'FUTEBOL'>('CAMPO');
   const [athleteCategory, setAthleteCategory] = useState<'BASE' | 'ADULTO'>('BASE');
   const [studentWeight, setStudentWeight] = useState<number>(() => {
@@ -172,45 +176,53 @@ export const TestesCampoView: React.FC<TestesCampoViewProps> = ({
     setYoyoVoltas(Math.round((val / 40) * 10) / 10);
   };
 
-  // Carrega do LocalStorage
+  // Carrega do LocalStorage e sincroniza com Firestore
   useEffect(() => {
+    const applyParsed = (parsed: any) => {
+      if (!parsed) return;
+      if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
+      if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
+      if (parsed.modality) setModality(parsed.modality);
+      if (parsed.athleteCategory) setAthleteCategory(parsed.athleteCategory);
+      if (initialWeightKg !== undefined && initialWeightKg > 0) {
+        setStudentWeight(initialWeightKg);
+      } else if (parsed.studentWeight) {
+        setStudentWeight(parsed.studentWeight);
+      }
+      if (parsed.studentAge) setStudentAge(parsed.studentAge);
+      if (parsed.yoyoVoltas !== undefined) setYoyoVoltas(parsed.yoyoVoltas);
+      if (parsed.yoyoMetros !== undefined) setYoyoMetros(parsed.yoyoMetros);
+      if (parsed.yoyoEstagio) setYoyoEstagio(parsed.yoyoEstagio);
+      if (parsed.yoyoObs) setYoyoObs(parsed.yoyoObs);
+      if (parsed.rastDistance !== undefined) setRastDistance(parsed.rastDistance);
+      if (parsed.rastSprints) setRastSprints(parsed.rastSprints);
+      if (parsed.rastObs) setRastObs(parsed.rastObs);
+      if (parsed.testeTVolta1 !== undefined) setTesteTVolta1(parsed.testeTVolta1);
+      if (parsed.testeTVolta2 !== undefined) setTesteTVolta2(parsed.testeTVolta2);
+      if (parsed.testeTObs) setTesteTObs(parsed.testeTObs);
+      if (parsed.cooperMeters !== undefined) setCooperMeters(parsed.cooperMeters);
+      if (parsed.cooperObs) setCooperObs(parsed.cooperObs);
+      if (parsed.mileMode) setMileMode(parsed.mileMode);
+      if (parsed.mileMinutes !== undefined) setMileMinutes(parsed.mileMinutes);
+      if (parsed.mileSeconds !== undefined) setMileSeconds(parsed.mileSeconds);
+      if (parsed.mileHeartRate !== undefined) setMileHeartRate(parsed.mileHeartRate);
+      if (parsed.mileObs) setMileObs(parsed.mileObs);
+      if (parsed.generalNotes) setGeneralNotes(parsed.generalNotes);
+    };
+
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
-        if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
-        if (parsed.modality) setModality(parsed.modality);
-        if (parsed.athleteCategory) setAthleteCategory(parsed.athleteCategory);
-        if (initialWeightKg !== undefined && initialWeightKg > 0) {
-          setStudentWeight(initialWeightKg);
-        } else if (parsed.studentWeight) {
-          setStudentWeight(parsed.studentWeight);
-        }
-        if (parsed.studentAge) setStudentAge(parsed.studentAge);
-        if (parsed.yoyoVoltas !== undefined) setYoyoVoltas(parsed.yoyoVoltas);
-        if (parsed.yoyoMetros !== undefined) setYoyoMetros(parsed.yoyoMetros);
-        if (parsed.yoyoEstagio) setYoyoEstagio(parsed.yoyoEstagio);
-        if (parsed.yoyoObs) setYoyoObs(parsed.yoyoObs);
-        if (parsed.rastDistance !== undefined) setRastDistance(parsed.rastDistance);
-        if (parsed.rastSprints) setRastSprints(parsed.rastSprints);
-        if (parsed.rastObs) setRastObs(parsed.rastObs);
-        if (parsed.testeTVolta1 !== undefined) setTesteTVolta1(parsed.testeTVolta1);
-        if (parsed.testeTVolta2 !== undefined) setTesteTVolta2(parsed.testeTVolta2);
-        if (parsed.testeTObs) setTesteTObs(parsed.testeTObs);
-        if (parsed.cooperMeters !== undefined) setCooperMeters(parsed.cooperMeters);
-        if (parsed.cooperObs) setCooperObs(parsed.cooperObs);
-        if (parsed.mileMode) setMileMode(parsed.mileMode);
-        if (parsed.mileMinutes !== undefined) setMileMinutes(parsed.mileMinutes);
-        if (parsed.mileSeconds !== undefined) setMileSeconds(parsed.mileSeconds);
-        if (parsed.mileHeartRate !== undefined) setMileHeartRate(parsed.mileHeartRate);
-        if (parsed.mileObs) setMileObs(parsed.mileObs);
-        if (parsed.generalNotes) setGeneralNotes(parsed.generalNotes);
-      }
+      if (saved) applyParsed(JSON.parse(saved));
     } catch {
       // Ignora erro
     }
-  }, [STORAGE_KEY]);
+
+    const unsub = subscribeAssessmentSubRecord('testes_campo', student?.id || '', applyParsed, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY
+    });
+    return () => unsub();
+  }, [STORAGE_KEY, student?.id, student?.companyId, student?.empresaId]);
 
   // Limpa o metrônomo ao desmontar
   useEffect(() => {
@@ -458,7 +470,9 @@ export const TestesCampoView: React.FC<TestesCampoViewProps> = ({
       savedAt: new Date().toISOString()
     };
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    void saveAssessmentSubRecord('testes_campo', student, payload, {
+      localStorageKey: STORAGE_KEY
+    });
     if (onSave) onSave(payload);
 
     setSavedSuccess(true);

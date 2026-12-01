@@ -4,7 +4,7 @@ import { ShieldCheck, Cpu } from 'lucide-react';
 
 export const Footer: React.FC = () => {
   return (
-    <footer className="bg-slate-900 border-t border-slate-800 py-3 px-6 text-xs text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2">
+    <footer className="no-print bg-slate-900 border-t border-slate-800 py-3 px-6 text-xs text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2">
       <div className="flex items-center gap-3">
         <span className="font-semibold text-slate-200">GL PRO FIT</span>
         <span className="text-slate-600">|</span>

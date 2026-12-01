@@ -5,3 +5,103 @@
     @apply bg-slate-950 text-slate-100 font-sans;
   }
 }
+
+/* ============================================================
+   EFEITOS DE CURSOR — destaque ao passar o mouse
+   Somente apresentação. Não altera lógica nem dados.
+   ============================================================ */
+
+:root {
+  --gl-ease: cubic-bezier(.2, .8, .2, 1);
+  --gl-hover-shadow: 0 22px 40px -22px rgba(42, 88, 200, .55);
+  --gl-hover-border: rgba(42, 88, 200, .35);
+}
+
+/* 1. Cursor de mão em elementos clicáveis */
+button,
+a,
+[role="tab"],
+select {
+  cursor: pointer;
+}
+
+/* 3. Cursor "não permitido" em elementos desabilitados */
+button:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+/* 5. Transições suaves em interativos */
+button,
+a,
+[role="tab"],
+input,
+select,
+textarea {
+  transition:
+    background-color .18s var(--gl-ease),
+    color .18s var(--gl-ease),
+    border-color .18s var(--gl-ease),
+    box-shadow .22s var(--gl-ease),
+    transform .18s var(--gl-ease),
+    opacity .18s var(--gl-ease);
+}
+
+/* 4. Resposta ao clique */
+button:not(:disabled):active {
+  transform: scale(.98);
+}
+
+/* 5. Transição dos cards */
+.rounded-xl,
+.rounded-2xl,
+.rounded-3xl {
+  transition:
+    transform .25s var(--gl-ease),
+    box-shadow .25s var(--gl-ease),
+    border-color .25s var(--gl-ease);
+}
+
+/* 1. Card destacado ao passar o mouse */
+.rounded-xl:hover,
+.rounded-2xl:hover,
+.rounded-3xl:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--gl-hover-shadow);
+  border-color: var(--gl-hover-border);
+}
+
+/* 7. Movimento reduzido: desliga animações de cursor */
+@media (prefers-reduced-motion: reduce) {
+  .rounded-xl,
+  .rounded-2xl,
+  .rounded-3xl,
+  button,
+  a {
+    transition: none !important;
+  }
+
+  .rounded-xl:hover,
+  .rounded-2xl:hover,
+  .rounded-3xl:hover,
+  button:not(:disabled):active {
+    transform: none !important;
+  }
+}
+
+/* 6. Foco visível para teclado */
+:focus-visible {
+  outline: 2px solid #5B8DFF;
+  outline-offset: 2px;
+}
+
+/* 8. Folha de impressão para Contratos */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}

@@ -14,7 +14,7 @@ import {
   Smartphone,
   Tag
 } from 'lucide-react';
-import { WhatsappSubTab, WhatsappChat, WhatsappMessage, WhatsappCampaign, WhatsappChatbotFlow, WhatsappConnectionInfo, WhatsappEtiqueta, Student, Lead } from '../../../types';
+import { WhatsappSubTab, WhatsappChat, WhatsappMessage, WhatsappCampaign, WhatsappChatbotFlow, WhatsappConnectionInfo, WhatsappEtiqueta, Student, Lead, SystemUser } from '../../../types';
 import {
   INITIAL_WHATSAPP_CHATS,
   INITIAL_WHATSAPP_MESSAGES,
@@ -44,6 +44,7 @@ export interface WhatsappTargetChat {
 interface WhatsappTabProps {
   students?: Student[];
   leads?: Lead[];
+  currentUser?: SystemUser | null;
   targetChat?: WhatsappTargetChat | null;
   onClearTargetChat?: () => void;
   activeSubTab?: WhatsappSubTab;
@@ -53,12 +54,14 @@ interface WhatsappTabProps {
 export const WhatsappTab: React.FC<WhatsappTabProps> = ({ 
   students = [], 
   leads = [],
+  currentUser,
   targetChat,
   onClearTargetChat,
   activeSubTab: propActiveSubTab,
   onNavigateSubTab
 }) => {
   const [internalSubTab, setInternalSubTab] = useState<WhatsappSubTab>('atendimento');
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const activeSubTab = propActiveSubTab ?? internalSubTab;
 
   const setActiveSubTab = (tab: WhatsappSubTab) => {
@@ -175,9 +178,9 @@ export const WhatsappTab: React.FC<WhatsappTabProps> = ({
         lastMessageTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         status: 'atendimento',
         queue: 'geral',
-        assignedTo: 'gianluca',
+        assignedTo: currentUser?.id || 'geral',
         tags: student ? ['Aluno GL PRO FIT', student.plan] : (lead ? ['Lead CRM', lead.interest] : ['GL PRO FIT']),
-        studentPlan: student?.plan || (lead ? `Interesse: ${lead.interest}` : 'Matriculado GL PRO FIT'),
+        studentPlan: student?.plan || (lead ? `Interesse: ${lead.interest}` : 'Matriculado'),
         pipelineStage: student ? 'posvenda' : 'novos',
         pendingAmount: student?.pendingAmount,
         notes: student
@@ -194,7 +197,7 @@ export const WhatsappTab: React.FC<WhatsappTabProps> = ({
           id: `msg-${Date.now()}`,
           chatId: newId,
           sender: 'atendente',
-          senderName: 'Gian Luca (GL PRO FIT)',
+          senderName: currentUser?.name || 'Atendimento',
           text: targetChat.text,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           status: 'entregue'
@@ -212,7 +215,7 @@ export const WhatsappTab: React.FC<WhatsappTabProps> = ({
           id: `msg-${Date.now()}`,
           chatId: existingChat.id,
           sender: 'atendente',
-          senderName: 'Gian Luca (GL PRO FIT)',
+          senderName: currentUser?.name || 'Atendimento',
           text: targetChat.text,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           status: 'entregue'
@@ -251,7 +254,7 @@ export const WhatsappTab: React.FC<WhatsappTabProps> = ({
       id: `msg-${Date.now()}`,
       chatId,
       sender: 'atendente',
-      senderName: 'Juliana Silva',
+      senderName: currentUser?.name || 'Atendimento',
       text,
       timestamp: now,
       status: 'enviado'
@@ -287,7 +290,7 @@ export const WhatsappTab: React.FC<WhatsappTabProps> = ({
       if (text.toLowerCase().includes('pix')) {
         replyText = 'Já recebi a chave PIX aqui! Vou fazer a transferência agora mesmo e aviso vocês!';
       } else if (text.toLowerCase().includes('treino') || text.toLowerCase().includes('horário')) {
-        replyText = 'Ótimo, estarei na VB SPORT hoje às 18h30!';
+        replyText = 'Ótimo, estarei na unidade hoje às 18h30!';
       } else if (text.toLowerCase().includes('experimental')) {
         replyText = 'Que maravilha! Quero muito fazer a aula experimental hoje à noite!';
       }
@@ -417,7 +420,7 @@ export const WhatsappTab: React.FC<WhatsappTabProps> = ({
       assignedTo: newContact.assignedTo || 'carlos',
       tags: newContact.tags || ['Novo Lead'],
       pipelineStage: newContact.pipelineStage || 'novos',
-      studentPlan: newContact.studentPlan || 'Plano Anual Black VIP'
+      studentPlan: newContact.studentPlan || 'Sem Plano Definido'
     };
     saveChats([fullContact, ...chats]);
   };
@@ -522,6 +525,7 @@ export const WhatsappTab: React.FC<WhatsappTabProps> = ({
           chats={chats}
           messages={messages}
           selectedChatId={selectedChatId}
+          currentUserName={currentUser?.name}
           onSelectChat={setSelectedChatId}
           onSendMessage={handleSendMessage}
           onUpdateChatStatus={handleUpdateChatStatus}
@@ -589,9 +593,15 @@ export const WhatsappTab: React.FC<WhatsappTabProps> = ({
         <WhatsappConexoesView
           connection={connection}
           onRefreshConnection={() => {
-            alert('Conexão com a API do WhatsApp sincronizada com sucesso! Todos os serviços operacionais.');
+            setSyncNotice('Conexão com a API do WhatsApp sincronizada com sucesso!');
+            setTimeout(() => setSyncNotice(null), 3500);
           }}
         />
+      )}
+      {syncNotice && (
+        <div className="fixed bottom-6 right-6 z-50 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-xl">
+          {syncNotice}
+        </div>
       )}
       </div>
     </div>

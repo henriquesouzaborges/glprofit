@@ -641,9 +641,9 @@ export const saveTabConfiguration = (config: TabConfiguration): void => {
     }
 
     // Sincronizar com banco de dados em nuvem
-    import('./firebaseDbService').then(({ saveDocToFirestore }) => {
-      saveDocToFirestore('tab_settings', { id: key, ...config });
-    }).catch(err => {
+    import('./firebaseDbService').then(({ saveDocToFirestore }) =>
+      saveDocToFirestore('tab_settings', { id: key, ...config })
+    ).catch(err => {
       console.warn('Sync tab settings to firestore skipped:', err);
     });
   } catch (error) {
@@ -666,9 +666,9 @@ export const resetTabConfiguration = (tab: TabType, subTab?: string): TabConfigu
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedMap));
 
     // Excluir do banco em nuvem
-    import('./firebaseDbService').then(({ deleteDocFromFirestore }) => {
-      deleteDocFromFirestore('tab_settings', keyWithSub);
-    }).catch(err => {
+    import('./firebaseDbService').then(({ deleteDocFromFirestore }) =>
+      deleteDocFromFirestore('tab_settings', keyWithSub)
+    ).catch(err => {
       console.warn('Delete tab settings from firestore skipped:', err);
     });
 
@@ -778,7 +778,6 @@ const SUBTAB_DISPLAY_NAMES: Record<string, string> = {
   calendario: 'Calendário Geral',
   grade: 'Grade de Turmas',
   locacoes: 'Locação de Quadras',
-  jogos: 'Eventos de Jogos',
   eventos: 'Eventos Diversos',
   // Treino
   plano_treino: 'Plano de Treino',

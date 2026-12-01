@@ -1,0 +1,5 @@
+{
+  "summary": "Registro técnico detalhado das alterações da versão v4.0.6 do sistema GL PRO FIT: correção do falso banner de conexão, atualização e deploy das regras do Firestore e hardening de sincronizações em segundo plano.",
+  "updatedAt": "2026-11-18T13:25:14.305041515Z",
+  "userFacing": true
+}

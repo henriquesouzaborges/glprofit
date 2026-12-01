@@ -1,12 +1,13 @@
-import React, { useState } from 'react';
-import { X, UserPlus, Sparkles, CheckCircle2 } from 'lucide-react';
-import { Student, Plan, PaymentMethod, FinancialTransaction } from '../../types';
+import React, { useState, useEffect, useMemo } from 'react';
+import { X, UserPlus, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Student, Plan, PaymentMethod, FinancialTransaction, CompanyPaymentMethod } from '../../types';
 import { generateAccessCode } from '../../utils';
 
 interface NovoAlunoModalProps {
   isOpen: boolean;
   onClose: () => void;
   plans?: Plan[];
+  paymentMethods?: CompanyPaymentMethod[];
   onAddStudent: (student: Student, firstTx?: FinancialTransaction) => void;
 }
 
@@ -14,52 +15,91 @@ export const NovoAlunoModal: React.FC<NovoAlunoModalProps> = ({
   isOpen,
   onClose,
   plans = [],
+  paymentMethods = [],
   onAddStudent
 }) => {
+  const activePlans = useMemo(
+    () => plans.filter((p) => p.ativo !== false && p.active !== false),
+    [plans]
+  );
+  const activePaymentMethods = useMemo(
+    () =>
+      [...paymentMethods]
+        .filter((pm) => pm.ativo !== false)
+        .sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0)),
+    [paymentMethods]
+  );
+
   const [name, setName] = useState('');
   const [cpf, setCpf] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [birthDate, setBirthDate] = useState('2000-01-01');
-  const [selectedPlanId, setSelectedPlanId] = useState(plans?.[0]?.id || '');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
-  const [paymentNow, setPaymentNow] = useState(true);
+  const [birthDate, setBirthDate] = useState('');
+  const [selectedPlanId, setSelectedPlanId] = useState('');
+  const [selectedPaymentMethodId, setSelectedPaymentMethodId] = useState(activePaymentMethods?.[0]?.id || '');
+  const [paymentNow, setPaymentNow] = useState(false);
   const [notes, setNotes] = useState('');
   const [consentLgpd, setConsentLgpd] = useState(false);
 
+  useEffect(() => {
+    if (isOpen) {
+      setName('');
+      setCpf('');
+      setPhone('');
+      setEmail('');
+      setBirthDate('');
+      setSelectedPlanId('');
+      setPaymentNow(false);
+      setNotes('');
+      setConsentLgpd(false);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (selectedPlanId && !activePlans.some((p) => p.id === selectedPlanId)) {
+      setSelectedPlanId('');
+      setPaymentNow(false);
+    }
+  }, [activePlans, selectedPlanId]);
+
+  useEffect(() => {
+    if (!selectedPaymentMethodId || !activePaymentMethods.some((pm) => pm.id === selectedPaymentMethodId)) {
+      setSelectedPaymentMethodId(activePaymentMethods[0]?.id || '');
+    }
+  }, [activePaymentMethods, selectedPaymentMethodId]);
+
   if (!isOpen) return null;
+
+  const selectedPlanObj = selectedPlanId
+    ? activePlans.find((p) => p.id === selectedPlanId)
+    : undefined;
+  const selectedPlanName = selectedPlanObj ? (selectedPlanObj.name || selectedPlanObj.nome || '').trim() : 'Sem Plano Definido';
+  const selectedPlanPrice = selectedPlanObj ? Number(selectedPlanObj.price ?? selectedPlanObj.valor ?? 0) : 0;
+  const selectedMethodObj = activePaymentMethods.find((pm) => pm.id === selectedPaymentMethodId) || activePaymentMethods[0];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !cpf || !phone) return;
+    if (paymentNow && (!selectedMethodObj || !selectedPlanObj || selectedPlanPrice <= 0)) return;
 
-    const plan = plans?.find(p => p.id === selectedPlanId) || plans?.[0] || {
-      id: 'plan-default',
-      name: 'Plano Padrão',
-      price: 119.90,
-      durationMonths: 1,
-      billingCycle: 'mensal',
-      active: true,
-      category: 'musculacao'
-    };
     const newCode = `00${generateAccessCode().slice(0, 3)}`;
 
     const newStudent: Student = {
       id: `std-${Date.now()}`,
       code: newCode,
       name,
-      photo: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+      photo: '',
       email: email || `${name.toLowerCase().replace(/\s+/g, '.')}@email.com`,
       phone,
       cpf,
       birthDate,
       status: 'ativo',
-      planId: plan.id,
-      planName: plan.name,
-      planPrice: plan.price,
+      planId: selectedPlanObj?.id || '',
+      planName: selectedPlanObj ? (selectedPlanName || 'Sem Plano Definido') : 'Sem Plano Definido',
+      planPrice: selectedPlanObj ? selectedPlanPrice : 0,
       startDate: new Date().toISOString().slice(0, 10),
-      endDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
-      dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      endDate: selectedPlanObj ? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10) : '',
+      dueDate: selectedPlanObj ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10) : '',
       pendingAmount: 0,
       notes,
       consentLgpd: true,
@@ -68,14 +108,16 @@ export const NovoAlunoModal: React.FC<NovoAlunoModalProps> = ({
     };
 
     let firstTx: FinancialTransaction | undefined = undefined;
-    if (paymentNow) {
+    if (paymentNow && selectedMethodObj && selectedPlanObj && selectedPlanPrice > 0) {
       firstTx = {
         id: `tx-matr-${Date.now()}`,
         type: 'receita',
         category: 'Taxa de Matrícula / Mensalidade',
-        description: `Matrícula & 1ª Mensalidade (${plan.name}) - ${name}`,
-        amount: plan.price,
-        paymentMethod,
+        description: `Matrícula & 1ª Mensalidade (${selectedPlanName}) - ${name}`,
+        amount: selectedPlanPrice,
+        paymentMethod: selectedMethodObj.tipo as PaymentMethod,
+        paymentMethodId: selectedMethodObj.id,
+        paymentMethodName: selectedMethodObj.nome,
         date: new Date().toISOString().slice(0, 10),
         status: 'pago',
         studentId: newStudent.id,
@@ -179,16 +221,28 @@ export const NovoAlunoModal: React.FC<NovoAlunoModalProps> = ({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Plano de Treino / Matrícula
+              Plano de Treino / Matrícula (Opcional)
             </label>
             <select
               value={selectedPlanId}
-              onChange={(e) => setSelectedPlanId(e.target.value)}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedPlanId(nextId);
+                const nextPlan = activePlans.find((p) => p.id === nextId);
+                if (!nextPlan || Number(nextPlan.price || 0) <= 0) {
+                  setPaymentNow(false);
+                }
+              }}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-blue-500 focus:outline-hidden"
             >
-              {plans.map((p) => (
+              <option value="">
+                {activePlans.length === 0
+                  ? 'Nenhum plano cadastrado manualmente (aluno será salvo sem plano)'
+                  : 'Sem plano vinculado (selecionar manualmente depois)'}
+              </option>
+              {activePlans.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} — R$ {p.price.toFixed(2)} ({p.billingCycle})
+                  {p.name} — R$ {Number(p.price || 0).toFixed(2)} ({p.billingCycle || p.tipo || 'mensal'})
                 </option>
               ))}
             </select>
@@ -196,10 +250,11 @@ export const NovoAlunoModal: React.FC<NovoAlunoModalProps> = ({
 
           {/* Payment upon registration */}
           <div className="rounded-lg bg-slate-50 p-3 border border-slate-200 space-y-2">
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className={`flex items-center gap-2 ${!selectedPlanObj || Number(selectedPlanObj.price || 0) <= 0 ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
               <input
                 type="checkbox"
                 checked={paymentNow}
+                disabled={!selectedPlanObj || Number(selectedPlanObj.price || 0) <= 0}
                 onChange={(e) => setPaymentNow(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
@@ -208,30 +263,48 @@ export const NovoAlunoModal: React.FC<NovoAlunoModalProps> = ({
               </span>
             </label>
 
-            {paymentNow && (
-              <div className="pt-2 border-t border-slate-200 grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Forma de Pagamento
-                  </label>
-                  <select
-                    value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs focus:border-blue-500 focus:outline-hidden"
-                  >
-                    <option value="pix">PIX</option>
-                    <option value="cartao_credito">Cartão de Crédito</option>
-                    <option value="cartao_debito">Cartão de Débito</option>
-                    <option value="dinheiro">Dinheiro</option>
-                  </select>
-                </div>
+            {(!selectedPlanObj || Number(selectedPlanObj.price || 0) <= 0) && (
+              <p className="text-[11px] text-slate-500">
+                Para registrar recebimento na matrícula, selecione manualmente um plano acima.
+              </p>
+            )}
 
-                <div className="flex flex-col justify-end">
-                  <div className="text-[11px] text-slate-500">Valor a liquidar:</div>
-                  <div className="text-sm font-semibold text-blue-700">
-                    R$ {(plans.find(p => p.id === selectedPlanId)?.price || 119.90).toFixed(2)}
+            {paymentNow && selectedPlanObj && Number(selectedPlanObj.price || 0) > 0 && (
+              <div className="pt-2 border-t border-slate-200 grid grid-cols-2 gap-2">
+                {activePaymentMethods.length === 0 ? (
+                  <div className="col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800 flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                    <span>
+                      Cadastre métodos de pagamento em <strong>Configurações &gt; Cadastros da Empresa &gt; Métodos de pagamento</strong> para registrar recebimentos imediatos.
+                    </span>
                   </div>
-                </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Forma de Pagamento
+                      </label>
+                      <select
+                        value={selectedPaymentMethodId}
+                        onChange={(e) => setSelectedPaymentMethodId(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs focus:border-blue-500 focus:outline-hidden"
+                      >
+                        {activePaymentMethods.map((pm) => (
+                          <option key={pm.id} value={pm.id}>
+                            {pm.nome}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col justify-end">
+                      <div className="text-[11px] text-slate-500">Valor a liquidar:</div>
+                      <div className="text-sm font-semibold text-blue-700">
+                        R$ {Number(selectedPlanObj.price || 0).toFixed(2)}
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -274,9 +347,9 @@ export const NovoAlunoModal: React.FC<NovoAlunoModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={!consentLgpd}
+              disabled={!consentLgpd || (paymentNow && (activePaymentMethods.length === 0 || !selectedPlanObj || Number(selectedPlanObj.price || 0) <= 0))}
               className={`rounded-lg px-5 py-2 text-xs font-bold transition-all shadow-xs ${
-                !consentLgpd 
+                !consentLgpd || (paymentNow && (activePaymentMethods.length === 0 || !selectedPlanObj || Number(selectedPlanObj.price || 0) <= 0))
                   ? 'bg-slate-300 text-slate-500 cursor-not-allowed opacity-60' 
                   : 'bg-blue-600 text-white hover:bg-blue-700 cursor-pointer active:scale-95'
               }`}

@@ -31,7 +31,7 @@ export const INITIAL_PARTNER_LICENSES: PartnerSchoolLicense[] = [];
  * Verifica se o usuário atual é o Administrador Master / Proprietário do Sistema (glprofit.adm@gmail.com)
  */
 export const isMasterAdministrator = (user?: SystemUser | null): boolean => {
-  if (!user) return true; // Default seguro para evitar exibição indevida
+  if (!user) return false;
   const email = user.email?.trim().toLowerCase();
   if (email === 'marinho.gianluca@gmail.com') return false;
   return (

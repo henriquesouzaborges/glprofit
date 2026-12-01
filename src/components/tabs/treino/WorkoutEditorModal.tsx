@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   Dumbbell, 
   Plus, 
@@ -27,12 +27,15 @@ import {
   ExerciseItem, 
   TrainingMethod,
   ExerciseCatalogItem,
-  WorkoutTemplate
+  WorkoutTemplate,
+  SystemUser
 } from '../../../types';
 import { WORKOUT_TEMPLATES } from './exerciseDatabase';
 import { getCustomTemplates } from './templateStorage';
 import { TEMPLATE_CATEGORIES } from './WorkoutTemplatesView';
 import { ExerciseCatalogModal } from './ExerciseCatalogModal';
+import { getCompanyStaffUsers } from '../../../services/userService';
+import { getFolhaTeachers } from '../../../services/folhaPontoService';
 
 interface WorkoutEditorModalProps {
   isOpen: boolean;
@@ -40,6 +43,7 @@ interface WorkoutEditorModalProps {
   onSave: (workout: WorkoutPlan) => void;
   students: Student[];
   initialWorkout?: WorkoutPlan | null;
+  currentUser?: SystemUser | null;
 }
 
 const TRAINING_METHODS: TrainingMethod[] = [
@@ -63,13 +67,47 @@ export const WorkoutEditorModal: React.FC<WorkoutEditorModalProps> = ({
   onClose,
   onSave,
   students,
-  initialWorkout
+  initialWorkout,
+  currentUser
 }) => {
+  const [teamSyncTick, setTeamSyncTick] = useState(0);
+  useEffect(() => {
+    const refreshTeam = () => setTeamSyncTick(t => t + 1);
+    window.addEventListener('glprofit_system_users_updated', refreshTeam);
+    window.addEventListener('glprofit_folha_updated', refreshTeam);
+    window.addEventListener('storage', refreshTeam);
+    return () => {
+      window.removeEventListener('glprofit_system_users_updated', refreshTeam);
+      window.removeEventListener('glprofit_folha_updated', refreshTeam);
+      window.removeEventListener('storage', refreshTeam);
+    };
+  }, []);
+
+  const activeTrainers = useMemo(() => {
+    const map = new Map<string, string>();
+    const activeCompanyId = currentUser?.companyId || currentUser?.empresaId;
+    getFolhaTeachers(activeCompanyId)
+      .filter(t => t.active !== false)
+      .forEach(t => {
+        const clean = (t.name || '').trim();
+        if (clean) map.set(clean.toLowerCase(), clean);
+      });
+    getCompanyStaffUsers(currentUser, { includeInactive: false }).forEach(u => {
+      const clean = (u.name || '').trim();
+      if (clean && !map.has(clean.toLowerCase())) {
+        map.set(clean.toLowerCase(), clean);
+      }
+    });
+    return Array.from(map.values());
+  }, [currentUser, teamSyncTick]);
+
   const [studentId, setStudentId] = useState(initialWorkout?.studentId || (students[0]?.id || ''));
   const [title, setTitle] = useState(initialWorkout?.title || 'Hipertrofia ABC - Periodização 1');
   const [objective, setObjective] = useState(initialWorkout?.objective || 'Hipertrofia e Definição Muscular');
   const [level, setLevel] = useState<'Iniciante' | 'Intermediário' | 'Avançado'>(initialWorkout?.level || 'Intermediário');
-  const [instructor, setInstructor] = useState(initialWorkout?.instructor || 'Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [instructor, setInstructor] = useState(
+    initialWorkout?.instructor || currentUser?.name || activeTrainers[0] || 'Professor Responsável'
+  );
   const [startDate, setStartDate] = useState(initialWorkout?.startDate || new Date().toISOString().slice(0, 10));
   const [validUntil, setValidUntil] = useState(
     initialWorkout?.validUntil || new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
@@ -111,6 +149,24 @@ export const WorkoutEditorModal: React.FC<WorkoutEditorModalProps> = ({
   });
 
   const [activeSplitIndex, setActiveSplitIndex] = useState(0);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setStudentId(initialWorkout?.studentId || students[0]?.id || '');
+    setTitle(initialWorkout?.title || 'Hipertrofia ABC - Periodização 1');
+    setObjective(initialWorkout?.objective || 'Hipertrofia e Definição Muscular');
+    setLevel(initialWorkout?.level || 'Intermediário');
+    setInstructor(initialWorkout?.instructor || currentUser?.name || activeTrainers[0] || 'Professor Responsável');
+    setStartDate(initialWorkout?.startDate || new Date().toISOString().slice(0, 10));
+    setValidUntil(
+      initialWorkout?.validUntil || new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    );
+    setNotes(initialWorkout?.notes || '');
+    if (initialWorkout?.splits?.length) {
+      setSplits(JSON.parse(JSON.stringify(initialWorkout.splits)));
+    }
+    setActiveSplitIndex(0);
+  }, [isOpen, initialWorkout]);
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
   const [pickerFilter, setPickerFilter] = useState<'all' | 'platform' | 'custom'>('all');
@@ -443,10 +499,21 @@ export const WorkoutEditorModal: React.FC<WorkoutEditorModalProps> = ({
                 </label>
                 <input
                   type="text"
+                  list="workout-trainers-list"
                   value={instructor}
                   onChange={(e) => setInstructor(e.target.value)}
+                  placeholder={
+                    activeTrainers.length > 0
+                      ? `Selecione da equipe ou digite (ex: ${activeTrainers[0]})`
+                      : 'Nome do treinador responsável...'
+                  }
                   className="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs focus:border-blue-600 focus:outline-hidden"
                 />
+                <datalist id="workout-trainers-list">
+                  {activeTrainers.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
               </div>
             </div>
           </div>

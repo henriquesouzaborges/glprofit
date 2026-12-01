@@ -18,6 +18,10 @@ import {
   Award
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface TestesFuncionaisViewProps {
   student: Student;
@@ -42,7 +46,7 @@ export const TestesFuncionaisView: React.FC<TestesFuncionaisViewProps> = ({ stud
   const STORAGE_KEY = `glprofit_testes_funcionais_${student?.id || 'default'}`;
 
   const [evaluationDate, setEvaluationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [evaluatorName, setEvaluatorName] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [evaluatorName, setEvaluatorName] = useState('Avaliador Responsável');
 
   // Bateria FMS (Functional Movement Screen) oficial de 7 testes
   const DEFAULT_FMS: FmsItem[] = [
@@ -139,28 +143,36 @@ export const TestesFuncionaisView: React.FC<TestesFuncionaisViewProps> = ({ stud
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Carrega dados salvos do localStorage
+  // Carrega dados salvos do localStorage e sincroniza com Firestore
   useEffect(() => {
+    const applyParsed = (parsed: any) => {
+      if (!parsed) return;
+      if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
+      if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
+      if (parsed.fmsList) setFmsList(parsed.fmsList);
+      if (parsed.wellsDistance !== undefined) setWellsDistance(parsed.wellsDistance);
+      if (parsed.yBalanceAntR !== undefined) setYBalanceAntR(parsed.yBalanceAntR);
+      if (parsed.yBalanceAntL !== undefined) setYBalanceAntL(parsed.yBalanceAntL);
+      if (parsed.yBalancePMR !== undefined) setYBalancePMR(parsed.yBalancePMR);
+      if (parsed.yBalancePML !== undefined) setYBalancePML(parsed.yBalancePML);
+      if (parsed.yBalancePLR !== undefined) setYBalancePLR(parsed.yBalancePLR);
+      if (parsed.yBalancePLL !== undefined) setYBalancePLL(parsed.yBalancePLL);
+      if (parsed.clinicalNotes) setClinicalNotes(parsed.clinicalNotes);
+    };
+
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
-        if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
-        if (parsed.fmsList) setFmsList(parsed.fmsList);
-        if (parsed.wellsDistance !== undefined) setWellsDistance(parsed.wellsDistance);
-        if (parsed.yBalanceAntR !== undefined) setYBalanceAntR(parsed.yBalanceAntR);
-        if (parsed.yBalanceAntL !== undefined) setYBalanceAntL(parsed.yBalanceAntL);
-        if (parsed.yBalancePMR !== undefined) setYBalancePMR(parsed.yBalancePMR);
-        if (parsed.yBalancePML !== undefined) setYBalancePML(parsed.yBalancePML);
-        if (parsed.yBalancePLR !== undefined) setYBalancePLR(parsed.yBalancePLR);
-        if (parsed.yBalancePLL !== undefined) setYBalancePLL(parsed.yBalancePLL);
-        if (parsed.clinicalNotes) setClinicalNotes(parsed.clinicalNotes);
-      }
+      if (saved) applyParsed(JSON.parse(saved));
     } catch {
       // Ignora erro de parse
     }
-  }, [STORAGE_KEY]);
+
+    const unsub = subscribeAssessmentSubRecord('testes_funcionais', student?.id || '', applyParsed, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY
+    });
+    return () => unsub();
+  }, [STORAGE_KEY, student?.id, student?.companyId, student?.empresaId]);
 
   // Cálculos do FMS: Escore final de cada teste e soma total (0 a 21)
   const calculateTestScore = (item: FmsItem): number => {
@@ -276,7 +288,9 @@ export const TestesFuncionaisView: React.FC<TestesFuncionaisViewProps> = ({ stud
       savedAt: new Date().toISOString()
     };
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    void saveAssessmentSubRecord('testes_funcionais', student, payload, {
+      localStorageKey: STORAGE_KEY
+    });
     if (onSave) onSave(payload);
 
     setSavedSuccess(true);

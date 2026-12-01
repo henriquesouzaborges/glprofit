@@ -14,6 +14,10 @@ import {
   Calendar 
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface DobrasCutaneasViewProps {
   student: Student;
@@ -45,7 +49,7 @@ export const DobrasCutaneasView: React.FC<DobrasCutaneasViewProps> = ({
   const [weightKg, setWeightKg] = useState<number>(() => initialWeightKg || 75.0);
   const [heightCm, setHeightCm] = useState<number>(() => initialHeightCm || 175);
   const [evaluationDate, setEvaluationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [evaluator, setEvaluator] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [evaluator, setEvaluator] = useState('Avaliador Responsável');
 
   useEffect(() => {
     if (initialWeightKg !== undefined && initialWeightKg > 0) {
@@ -73,33 +77,41 @@ export const DobrasCutaneasView: React.FC<DobrasCutaneasViewProps> = ({
 
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Carrega medições salvas
+  // Carrega medições salvas e sincroniza com Firestore
   useEffect(() => {
+    const applyParsed = (parsed: any) => {
+      if (!parsed) return;
+      if (parsed.protocol) setProtocol(parsed.protocol);
+      if (parsed.gender) setGender(parsed.gender);
+      if (parsed.age) setAge(parsed.age);
+      if (initialWeightKg !== undefined && initialWeightKg > 0) {
+        setWeightKg(initialWeightKg);
+      } else if (parsed.weightKg) {
+        setWeightKg(parsed.weightKg);
+      }
+      if (initialHeightCm !== undefined && initialHeightCm > 0) {
+        setHeightCm(initialHeightCm);
+      } else if (parsed.heightCm) {
+        setHeightCm(parsed.heightCm);
+      }
+      if (parsed.folds) setFolds(parsed.folds);
+      if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
+      if (parsed.evaluator) setEvaluator(parsed.evaluator);
+    };
+
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.protocol) setProtocol(parsed.protocol);
-        if (parsed.gender) setGender(parsed.gender);
-        if (parsed.age) setAge(parsed.age);
-        if (initialWeightKg !== undefined && initialWeightKg > 0) {
-          setWeightKg(initialWeightKg);
-        } else if (parsed.weightKg) {
-          setWeightKg(parsed.weightKg);
-        }
-        if (initialHeightCm !== undefined && initialHeightCm > 0) {
-          setHeightCm(initialHeightCm);
-        } else if (parsed.heightCm) {
-          setHeightCm(parsed.heightCm);
-        }
-        if (parsed.folds) setFolds(parsed.folds);
-        if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
-        if (parsed.evaluator) setEvaluator(parsed.evaluator);
-      }
+      if (saved) applyParsed(JSON.parse(saved));
     } catch {
       // Ignora erro
     }
-  }, [STORAGE_KEY]);
+
+    const unsub = subscribeAssessmentSubRecord('dobras_cutaneas', student?.id || '', applyParsed, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY
+    });
+    return () => unsub();
+  }, [STORAGE_KEY, student?.id, student?.companyId, student?.empresaId]);
 
   const handleFoldChange = (field: string, val: number) => {
     setFolds(prev => ({
@@ -265,7 +277,9 @@ export const DobrasCutaneasView: React.FC<DobrasCutaneasViewProps> = ({
       savedAt: new Date().toISOString()
     };
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    void saveAssessmentSubRecord('dobras_cutaneas', student, payload, {
+      localStorageKey: STORAGE_KEY
+    });
     if (onSave) onSave(payload);
 
     setSavedSuccess(true);

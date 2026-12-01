@@ -1,0 +1,5 @@
+{
+  "summary": "Registro técnico da versão v4.0.4 do GL PRO FIT detalhando a correção da falha de implantação no Cloud Run (separação de importações type-only para execução nativa de server.ts no Node.js 22, serviço estático de dist/ em produção, endpoint /api/health e atualização do Dockerfile).",
+  "updatedAt": "2026-11-18T01:05:49.933463165Z",
+  "userFacing": true
+}

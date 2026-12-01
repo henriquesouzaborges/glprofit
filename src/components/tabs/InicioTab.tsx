@@ -20,21 +20,29 @@ import {
   EyeOff,
   Settings,
   Calendar,
-  AlertTriangle
+  AlertTriangle,
+  Dumbbell,
+  ClipboardCheck,
+  HeartPulse,
+  Salad,
+  Mail,
+  User,
+  Phone,
+  FileText
 } from 'lucide-react';
-import { Student, SystemUser } from '../../types';
-import { hasTabPermission } from '../../services/userService';
+import { EmpresaCliente, Student, SystemUser } from '../../types';
+import { GLProFitLogo } from '../GLProFitLogo';
+import { hasTabPermission, isMasterAdminUser, isStudentRole, MATRIX_COMPANY_ID } from '../../services/userService';
 import { 
-  isMasterAdministrator, 
   getPartnerSchoolLicenses, 
   calculateContractCountdown, 
   getLicenseForUser, 
   PartnerSchoolLicense 
 } from '../../services/partnerSchoolLicenseService';
-import { PartnerSchoolLicenseModal } from '../modals/PartnerSchoolLicenseModal';
 
 interface InicioTabProps {
   students?: Student[];
+  empresasClientes?: EmpresaCliente[];
   transactions?: any[];
   onOpenNewStudent?: () => void;
   onOpenQuickSale?: () => void;
@@ -42,20 +50,18 @@ interface InicioTabProps {
   onNavigateToTab?: (tab: string) => void;
   onSelectStudent?: (student: Student) => void;
   currentUser?: SystemUser | null;
+  onOpenAccountModal?: () => void;
 }
 
 export const InicioTab: React.FC<InicioTabProps> = ({
   students = [],
-  onOpenNewStudent = () => {},
-  onOpenQuickSale = () => {},
-  onOpenNewOpportunity = () => {},
+  empresasClientes = [],
   onNavigateToTab = (_tab: string) => {},
-  onSelectStudent = (_student: Student) => {},
-  currentUser
+  currentUser,
+  onOpenAccountModal
 }) => {
   const [notificationRead, setNotificationRead] = useState(false);
   const [showRenewModal, setShowRenewModal] = useState(false);
-  const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [previewSchoolId, setPreviewSchoolId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -64,8 +70,222 @@ export const InicioTab: React.FC<InicioTabProps> = ({
     setTimeout(() => setToastMsg(null), 3500);
   };
 
-  const isAdmin = isMasterAdministrator(currentUser);
-  const greetingName = currentUser?.name ? currentUser.name.split(' ')[0] : 'Administrador';
+  const isAdmin = isMasterAdminUser(currentUser);
+  const isStudent = isStudentRole(currentUser?.role);
+  const greetingName = currentUser?.name ? currentUser.name.split(' ')[0] : 'Bem-vindo';
+
+  if (isStudent) {
+    const cleanUserEmail = (currentUser?.email || '').trim().toLowerCase();
+    const studentProfile = students.find(
+      s =>
+        (currentUser?.id && s.registeredUserId === currentUser.id) ||
+        (cleanUserEmail && s.email?.trim().toLowerCase() === cleanUserEmail)
+    );
+
+    const studentCompanyId =
+      studentProfile?.empresaId ||
+      studentProfile?.companyId ||
+      currentUser?.empresaId ||
+      currentUser?.companyId;
+    const studentCompany = empresasClientes.find(
+      e =>
+        (studentCompanyId && e.id === studentCompanyId) ||
+        (currentUser?.id && e.linkedStudentIds?.includes(currentUser.id)) ||
+        (e.linkedStudents || []).some(
+          ls =>
+            (currentUser?.id && ls.userId === currentUser.id) ||
+            (cleanUserEmail && (ls.email || '').trim().toLowerCase() === cleanUserEmail)
+        )
+    ) || empresasClientes.find(e => Boolean(e.logoUrl));
+
+    const displayName = studentProfile?.name || currentUser?.name || 'Aluno';
+    const displayEmail = studentProfile?.email || currentUser?.email || '-';
+    const displayPhone = studentProfile?.phone || currentUser?.phone || 'Não informado';
+    const displayCompany = studentCompany?.name || studentProfile?.empresaName || currentUser?.empresaName || 'GL PRO FIT';
+    const studentCompanyLogo = studentCompany?.logoUrl || '';
+    const displayPlan = studentProfile?.planName || 'Sem Plano Definido';
+    const displayStatus = studentProfile?.status || (currentUser?.active ? 'ativo' : 'inadimplente');
+    const displayCode = studentProfile?.code || studentProfile?.enrollmentNumber || 'Ativa';
+
+    const studentCards = [
+      { id: 'treino', title: 'Treino do Dia', desc: 'Acesse sua ficha prescrita, séries e cronômetro de descanso', icon: Dumbbell, color: 'bg-blue-50 text-blue-600' },
+      { id: 'agenda', title: 'Agenda', desc: 'Consulte o calendário da academia e a grade de horários das turmas', icon: Calendar, color: 'bg-emerald-50 text-emerald-600' },
+      { id: 'avaliacoes', title: 'Avaliações Físicas', desc: 'Consulte suas avaliações físicas, bioimpedância e evolução corporal', icon: ClipboardCheck, color: 'bg-lime-50 text-lime-700' },
+      { id: 'bem_estar', title: 'Bem-Estar & Prontidão', desc: 'Registre seu check-in diário de recuperação, sono e prontidão', icon: HeartPulse, color: 'bg-rose-50 text-rose-600' },
+      { id: 'nutricao', title: 'Nutrição & Dietas', desc: 'Veja seu plano alimentar e metas diárias de hidratação', icon: Salad, color: 'bg-teal-50 text-teal-600' },
+      { id: 'financeiro', title: 'Minhas Faturas', desc: 'Acompanhe o histórico das suas mensalidades e faturas em aberto', icon: DollarSign, color: 'bg-amber-50 text-amber-700' }
+    ].filter(card => hasTabPermission(card.id, currentUser));
+
+    return (
+      <div className="space-y-5">
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="flex items-center gap-4">
+            {studentProfile?.photoUrl || studentProfile?.photo || currentUser?.avatar ? (
+              <img
+                src={studentProfile?.photoUrl || studentProfile?.photo || currentUser?.avatar}
+                alt={displayName}
+                className="w-14 h-14 rounded-2xl object-cover border border-slate-200 shrink-0"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-2xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center shrink-0">
+                <User className="w-7 h-7" />
+              </div>
+            )}
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+                Sistema Exclusivo do Aluno • {displayCompany}
+              </span>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 mt-1.5">
+                Meu Perfil — Olá, {greetingName}
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Seus dados cadastrais e módulos liberados pela sua academia em um só lugar.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            {/* Bloco de Identidade Visual: Empresa Cliente em destaque (68px x 189px) + GL PRO FIT com 1/4 do tamanho (17px x 47.25px) */}
+            <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
+              {studentCompanyLogo ? (
+                <img
+                  src={studentCompanyLogo}
+                  alt={displayCompany}
+                  className="h-[68px] w-auto max-w-[189px] object-contain rounded-lg select-none"
+                  style={{ height: '68px', maxWidth: '189px' }}
+                />
+              ) : (
+                <div
+                  className="h-[68px] px-4 rounded-xl bg-white border border-slate-200 flex items-center justify-center select-none"
+                  style={{ height: '68px', maxWidth: '189px' }}
+                >
+                  <span className="text-sm font-extrabold text-slate-900 tracking-tight truncate">
+                    {displayCompany}
+                  </span>
+                </div>
+              )}
+              <div className="h-10 w-[1px] bg-slate-200"></div>
+              <GLProFitLogo
+                size="xs"
+                theme="light"
+                variant="official"
+                className="h-[17px] w-auto max-w-[47.25px] object-contain opacity-90"
+                style={{ height: '17px', width: 'auto', maxWidth: '47.25px' }}
+              />
+            </div>
+
+            {onOpenAccountModal && (
+              <button
+                type="button"
+                onClick={onOpenAccountModal}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0"
+              >
+                <Mail className="w-4 h-4 text-blue-600" />
+                <span>Alterar E-mail da Conta</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Dados Cadastrais do Próprio Perfil */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2">
+              <User className="w-4 h-4 text-blue-600" />
+              <h2 className="text-sm font-bold text-slate-900">Dados do Meu Perfil</h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className={`text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
+                displayStatus === 'ativo'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-amber-50 text-amber-700 border-amber-200'
+              }`}>
+                Matrícula: {displayStatus}
+              </span>
+              {(studentProfile?.consentLgpd || currentUser?.consentLgpd) && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  LGPD Aceita
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Nome Completo</span>
+              <p className="font-bold text-slate-900 mt-1">{displayName}</p>
+            </div>
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">E-mail de Acesso</span>
+              <p className="font-semibold text-slate-800 mt-1 flex items-center gap-1.5 break-all">
+                <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                {displayEmail}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Telefone / WhatsApp</span>
+              <p className="font-semibold text-slate-800 mt-1 flex items-center gap-1.5">
+                <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                {displayPhone}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Academia / Unidade</span>
+              <p className="font-bold text-slate-900 mt-1 flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                {displayCompany}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Plano / Modalidade</span>
+              <p className="font-semibold text-slate-800 mt-1 flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                {displayPlan}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Matrícula / Código</span>
+              <p className="font-semibold text-slate-800 mt-1">
+                #{displayCode}
+                {studentProfile?.birthDate ? ` • Nasc.: ${studentProfile.birthDate.split('-').reverse().join('/')}` : ''}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Atalhos dos módulos liberados para o aluno */}
+        {studentCards.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {studentCards.map((card) => {
+              const CardIcon = card.icon;
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={() => onNavigateToTab(card.id)}
+                  className="text-left rounded-2xl border border-slate-200 bg-white p-5 shadow-xs hover:border-blue-400 hover:shadow-md transition-all cursor-pointer group flex items-start gap-4"
+                >
+                  <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${card.color}`}>
+                    <CardIcon className="w-5 h-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-bold text-slate-900 group-hover:text-blue-700">
+                        {card.title}
+                      </h2>
+                      <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600 shrink-0" />
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1">{card.desc}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   const canAccessCrm = hasTabPermission('crm', currentUser);
   const canAccessAlunos = hasTabPermission('alunos', currentUser);
@@ -84,13 +304,25 @@ export const InicioTab: React.FC<InicioTabProps> = ({
     return students.filter(s => s.status === 'trancado').length;
   }, [students]);
 
-  // Licença ativa para exibição do banner de contrato (apenas para escolas terceirizadas parceiras)
+  const clientCompanies = useMemo(() => {
+    return empresasClientes.filter(e => e.id !== MATRIX_COMPANY_ID);
+  }, [empresasClientes]);
+
+  const activeClientCompaniesCount = useMemo(() => {
+    return clientCompanies.filter(e => e.status === 'ativo').length;
+  }, [clientCompanies]);
+
+  const blockedClientCompaniesCount = useMemo(() => {
+    return clientCompanies.filter(e => e.status === 'bloqueado').length;
+  }, [clientCompanies]);
+
+  // Licença ativa para exibição do banner de contrato (apenas para empresas terceirizadas)
   const licenses = getPartnerSchoolLicenses();
   const previewLicense = previewSchoolId ? licenses.find(l => l.id === previewSchoolId) : null;
   const userLicense = getLicenseForUser(currentUser);
   
   // O banner de contrato NUNCA é exibido para o Administrador Master (GL PRO FIT ADM), 
-  // exceto se ele acionar voluntariamente a simulação de pré-visualização de uma escola parceira
+  // exceto se ele acionar voluntariamente a simulação de pré-visualização
   const activeLicenseForBanner: PartnerSchoolLicense | null = previewLicense || (!isAdmin ? userLicense : null);
 
   const countdown = activeLicenseForBanner 
@@ -114,18 +346,24 @@ export const InicioTab: React.FC<InicioTabProps> = ({
       });
     }
 
-    // Alerta para o Administrador sobre escolas parceiras que vencem em breve
+    // Alerta para o Administrador sobre empresas clientes com vencimento próximo ou expirado
     if (isAdmin) {
-      const expiringPartner = licenses.find(l => l.isWarningBannerActive);
-      if (expiringPartner) {
-        const cd = calculateContractCountdown(expiringPartner.expirationDate);
+      const expiringCompany = clientCompanies.find(emp => {
+        if (!emp.dueDate || emp.status !== 'ativo') return false;
+        const cd = calculateContractCountdown(emp.dueDate);
+        return cd.isUrgent || cd.isExpired;
+      });
+      if (expiringCompany) {
+        const cd = calculateContractCountdown(expiringCompany.dueDate);
         list.push({
-          id: 'notif-partner',
-          title: 'Licença de Escola Parceira a Vencer',
-          desc: `O contrato da escola parceira "${expiringPartner.schoolName}" vence em ${cd.days} dias. Aviso de cobrança configurado para o login da escola.`,
-          date: 'Ontem, 16:45',
-          tag: 'Gestão de Licenças',
-          isAlert: cd.isUrgent
+          id: `notif-empresa-${expiringCompany.id}`,
+          title: cd.isExpired ? 'Licença de Empresa Cliente Vencida' : 'Licença de Empresa Cliente a Vencer',
+          desc: cd.isExpired
+            ? `O contrato da empresa cliente "${expiringCompany.name}" venceu em ${expiringCompany.dueDate.split('-').reverse().join('/')}.`
+            : `O contrato da empresa cliente "${expiringCompany.name}" vence em ${cd.days} dia(s).`,
+          date: 'Hoje',
+          tag: 'Empresas Clientes',
+          isAlert: true
         });
       }
     }
@@ -144,12 +382,12 @@ export const InicioTab: React.FC<InicioTabProps> = ({
     }
 
     return list;
-  }, [overdueStudents, isAdmin, licenses, students]);
+  }, [overdueStudents, isAdmin, clientCompanies, students]);
 
   return (
     <div className="space-y-5">
       
-      {/* 1. BARRA EXCLUSIVA DO ADMINISTRADOR: GESTÃO DE LICENÇAS DE ESCOLAS PARCEIRAS */}
+      {/* 1. BARRA EXCLUSIVA DO ADMINISTRADOR: GESTÃO REAL DE EMPRESAS CLIENTES */}
       {isAdmin && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -166,7 +404,19 @@ export const InicioTab: React.FC<InicioTabProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Gerencie licenças, datas de renovação e avisos das <strong>{licenses.length} escolas parceiras</strong>.
+                Gerencie licenças, contratos, módulos e acessos de{' '}
+                <strong>
+                  {clientCompanies.length} {clientCompanies.length === 1 ? 'Empresa Cliente' : 'Empresas Clientes'}
+                </strong>
+                {clientCompanies.length > 0 && (
+                  <span className="text-slate-400">
+                    {' '}• {activeClientCompaniesCount} {activeClientCompaniesCount === 1 ? 'ativa' : 'ativas'}
+                    {blockedClientCompaniesCount > 0
+                      ? ` • ${blockedClientCompaniesCount} ${blockedClientCompaniesCount === 1 ? 'bloqueada' : 'bloqueadas'}`
+                      : ''}
+                  </span>
+                )}
+                .
               </p>
             </div>
           </div>
@@ -177,7 +427,7 @@ export const InicioTab: React.FC<InicioTabProps> = ({
                 type="button"
                 onClick={() => setPreviewSchoolId(null)}
                 className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer hover:bg-slate-50"
-                title="Encerrar pré-visualização de escola parceira"
+                title="Encerrar pré-visualização"
               >
                 <EyeOff className="w-3.5 h-3.5" />
                 <span>Encerrar Simulação</span>
@@ -186,11 +436,11 @@ export const InicioTab: React.FC<InicioTabProps> = ({
 
             <button
               type="button"
-              onClick={() => setShowLicenseModal(true)}
+              onClick={() => onNavigateToTab('empresas_clientes')}
               className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs flex items-center gap-1.5 shadow-xs hover:bg-slate-50 transition-colors cursor-pointer"
             >
               <Building2 className="w-3.5 h-3.5 text-blue-600" />
-              <span>Gerenciar Escolas</span>
+              <span>Gerenciar Empresas Clientes</span>
             </button>
           </div>
         </div>
@@ -416,7 +666,7 @@ export const InicioTab: React.FC<InicioTabProps> = ({
         <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-gradient-to-r from-slate-900 to-indigo-950 p-6 text-white shadow-xs overflow-hidden relative">
           <div className="flex items-center gap-2 text-indigo-300 text-xs font-bold uppercase tracking-wider mb-2">
             <Sparkles className="h-3.5 w-3.5" />
-            NOVIDADES VB SPORT
+            NOVIDADES GL PRO FIT
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
@@ -459,7 +709,7 @@ export const InicioTab: React.FC<InicioTabProps> = ({
           <div>
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-1.5 text-blue-900 text-xs font-black tracking-wider">
-                <span className="font-mono text-blue-900">VB SPORT</span>
+                <span className="font-mono text-blue-900">GL PRO FIT</span>
               </div>
               <Gift className="h-5 w-5 text-red-600" />
             </div>
@@ -542,19 +792,6 @@ export const InicioTab: React.FC<InicioTabProps> = ({
             </div>
           </div>
         </div>
-      )}
-
-      {/* MODAL DE GESTÃO DE ESCOLAS PARCEIRAS (EXCLUSIVO DO ADMINISTRADOR MASTER) */}
-      {isAdmin && (
-        <PartnerSchoolLicenseModal
-          isOpen={showLicenseModal}
-          onClose={() => setShowLicenseModal(false)}
-          previewSchoolId={previewSchoolId}
-          onTogglePreviewSchool={(id) => {
-            setPreviewSchoolId(id);
-            setShowLicenseModal(false);
-          }}
-        />
       )}
 
       {toastMsg && (

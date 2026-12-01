@@ -72,7 +72,7 @@ export const DatabaseStatusBadge: React.FC = () => {
               ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/30 text-white'
               : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/40 text-amber-100'
         }`}
-        title={status.error || 'Status do Banco de Dados Firebase Firestore'}
+        title={status.error || 'Status do Banco de Dados em Nuvem'}
       >
         <span className="relative flex h-2 w-2">
           <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
@@ -88,7 +88,7 @@ export const DatabaseStatusBadge: React.FC = () => {
         <span className={`hidden md:inline text-[11px] font-bold tracking-tight ${
           hasError ? 'text-rose-100' : isConnected ? 'text-emerald-200' : 'text-amber-100'
         }`}>
-          {hasError ? 'Falha Conexão' : status.syncing ? 'Sincronizando...' : isConnected ? 'Firebase Ativo' : 'Conectando...'}
+          {hasError ? 'Falha Conexão' : status.syncing ? 'Sincronizando...' : isConnected ? 'Nuvem Ativa' : 'Conectando...'}
         </span>
       </button>
 
@@ -119,7 +119,7 @@ export const DatabaseStatusBadge: React.FC = () => {
                     {hasError ? 'Erro' : isConnected ? 'Ao Vivo' : 'Aguardando'}
                   </span>
                 </div>
-                <p className="text-[10px] text-slate-400">Firebase Firestore Enterprise</p>
+                <p className="text-[10px] text-slate-400">Sincronização Enterprise em Tempo Real</p>
               </div>
             </div>
             <button
@@ -189,7 +189,7 @@ export const DatabaseStatusBadge: React.FC = () => {
               <span>Política Zero-Mock Ativa</span>
             </div>
             <p className="text-[10px] text-blue-700/90 pl-5">
-              Todos os dados exibidos refletem exclusivamente o estado real armazenado no Firebase Firestore, sem dados fictícios de fallback.
+              Todos os dados exibidos refletem exclusivamente o estado real armazenado na nuvem, sem dados fictícios de fallback.
             </p>
           </div>
 

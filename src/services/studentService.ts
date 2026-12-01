@@ -4,7 +4,7 @@
  * e listener reativo em tempo real.
  */
 
-import { Student } from '../types';
+import { Plan, Student } from '../types';
 import { StudentEntity } from '../types/database';
 import { INITIAL_STUDENTS } from '../mockData';
 import { USE_REAL_DATABASE } from '../lib/db';
@@ -13,6 +13,229 @@ const STORAGE_KEY = 'vbsport_students';
 
 // Evento customizado para sincronização de estado reativo no navegador
 const STUDENT_UPDATED_EVENT = 'gl_pro_fit_students_updated';
+
+const MATRIX_COMPANY_ID = 'matriz-gl-pro-fit';
+
+export const LEGACY_FICTIONAL_PLAN_IDS = new Set([
+  'plan-1',
+  'plan-2',
+  'plan-3',
+  'plan-custom',
+  'plan-kids',
+  'p1'
+]);
+
+export const LEGACY_FICTIONAL_PLAN_NAMES = new Set([
+  'musculação & cardio',
+  'musculacao & cardio',
+  'plano completo all-inclusive',
+  'plano kids & teen',
+  'plano mensal',
+  'plano trimestral performance',
+  'plano anual black vip',
+  'plano musculação',
+  'plano musculacao',
+  'plano pro',
+  'semestral fit',
+  'mensal livre',
+  'passaporte diária',
+  'passaporte diaria'
+]);
+
+export function getPlanDisplayName(plan?: Partial<Plan> | null): string {
+  return String(plan?.name || plan?.nome || '').trim();
+}
+
+export function getPlanDisplayPrice(plan?: Partial<Plan> | null): number {
+  const raw = plan?.price ?? plan?.valor ?? 0;
+  const num = Number(raw);
+  return Number.isFinite(num) && num >= 0 ? num : 0;
+}
+
+export function getPlanDisplayCycle(plan?: Partial<Plan> | null): string {
+  return String(plan?.billingCycle || plan?.tipo || 'mensal').trim() || 'mensal';
+}
+
+export function getTenantPlans(plans: Plan[] = [], companyId?: string): Plan[] {
+  const cleanCompanyId = String(companyId || '').trim();
+  return plans.filter((p) => {
+    const pid = String(p.companyId || p.empresaId || '').trim();
+    if (!cleanCompanyId || cleanCompanyId === MATRIX_COMPANY_ID) {
+      return !pid || pid === MATRIX_COMPANY_ID;
+    }
+    return pid === cleanCompanyId;
+  });
+}
+
+export interface ResolvedStudentPlanInfo {
+  matchedPlan: Plan | null;
+  hasPlan: boolean;
+  planId: string;
+  planName: string;
+  planPrice: number;
+  billingCycle: string;
+  isInactive: boolean;
+}
+
+export function resolveStudentPlan(
+  student?: Partial<Student> | null,
+  plans: Plan[] = []
+): ResolvedStudentPlanInfo {
+  if (!student) {
+    return {
+      matchedPlan: null,
+      hasPlan: false,
+      planId: '',
+      planName: 'Sem Plano Definido',
+      planPrice: 0,
+      billingCycle: '',
+      isInactive: false
+    };
+  }
+
+  const cleanId = (student.planId || '').trim();
+  const cleanName = (student.planName || '').trim();
+  const normalizedName = cleanName.toLowerCase();
+  const studentCompanyId = student.companyId || student.empresaId || '';
+  const tenantPlans = getTenantPlans(plans, studentCompanyId);
+
+  const byId =
+    cleanId && !LEGACY_FICTIONAL_PLAN_IDS.has(cleanId)
+      ? tenantPlans.find((p) => p.id === cleanId)
+      : undefined;
+
+  const isEmptyLabel =
+    !normalizedName ||
+    normalizedName === 'sem plano definido' ||
+    normalizedName === 'nenhum plano vinculado' ||
+    normalizedName === 'nenhum plano contratado';
+
+  const byName =
+    !byId && !isEmptyLabel && !LEGACY_FICTIONAL_PLAN_NAMES.has(normalizedName)
+      ? tenantPlans.find((p) => getPlanDisplayName(p).toLowerCase() === normalizedName)
+      : undefined;
+
+  const matchedPlan = byId || byName || null;
+  if (!matchedPlan) {
+    return {
+      matchedPlan: null,
+      hasPlan: false,
+      planId: '',
+      planName: 'Sem Plano Definido',
+      planPrice: 0,
+      billingCycle: '',
+      isInactive: false
+    };
+  }
+
+  return {
+    matchedPlan,
+    hasPlan: true,
+    planId: matchedPlan.id,
+    planName: getPlanDisplayName(matchedPlan) || 'Sem Plano Definido',
+    planPrice: getPlanDisplayPrice(matchedPlan),
+    billingCycle: getPlanDisplayCycle(matchedPlan),
+    isInactive: matchedPlan.ativo === false || (matchedPlan as { active?: boolean }).active === false
+  };
+}
+
+export function hasActiveStudentPlan(
+  student?: Partial<Student> | null,
+  plans?: Plan[]
+): boolean {
+  if (!student) return false;
+  if (Array.isArray(plans)) {
+    return resolveStudentPlan(student, plans).hasPlan;
+  }
+  const cleanId = (student.planId || '').trim();
+  const cleanName = (student.planName || '').trim().toLowerCase();
+  const price = Number(student.planPrice || 0);
+  if (cleanId) return true;
+  if (price > 0) return true;
+  return Boolean(
+    cleanName &&
+      cleanName !== 'sem plano definido' &&
+      cleanName !== 'nenhum plano vinculado' &&
+      cleanName !== 'nenhum plano contratado'
+  );
+}
+
+export function sanitizeStudentLegacyPlan(
+  student: Student,
+  plans: Plan[] = [],
+  plansHydrated: boolean = false
+): Student {
+  const cleanId = (student.planId || '').trim();
+  const cleanName = (student.planName || '').trim();
+  const normalizedName = cleanName.toLowerCase();
+  const resolved = resolveStudentPlan(student, plans);
+
+  if (resolved.matchedPlan) {
+    if (
+      student.planId === resolved.planId &&
+      student.planName === resolved.planName &&
+      Number(student.planPrice || 0) === resolved.planPrice
+    ) {
+      return student;
+    }
+    return {
+      ...student,
+      planId: resolved.planId,
+      planName: resolved.planName,
+      planPrice: resolved.planPrice
+    };
+  }
+
+  const isLegacyId = Boolean(cleanId && LEGACY_FICTIONAL_PLAN_IDS.has(cleanId));
+  const isLegacyName = Boolean(normalizedName && LEGACY_FICTIONAL_PLAN_NAMES.has(normalizedName));
+  const hasAnyPlanData = Boolean(
+    cleanId ||
+      Number(student.planPrice || 0) > 0 ||
+      (normalizedName &&
+        normalizedName !== 'sem plano definido' &&
+        normalizedName !== 'nenhum plano vinculado' &&
+        normalizedName !== 'nenhum plano contratado')
+  );
+
+  // Quando a lista real de planos já foi hidratada e não há plano correspondente cadastrado,
+  // remove qualquer resíduo de plano fixo, fictício ou órfão.
+  if (!isLegacyId && !isLegacyName && !(plansHydrated && hasAnyPlanData)) {
+    return student;
+  }
+
+  if (
+    student.planId === '' &&
+    student.planName === 'Sem Plano Definido' &&
+    Number(student.planPrice || 0) === 0 &&
+    student.dueDate !== '10'
+  ) {
+    return student;
+  }
+
+  return {
+    ...student,
+    planId: '',
+    planName: 'Sem Plano Definido',
+    planPrice: 0,
+    ...(student.dueDate === '10' ? { dueDate: '' } : {})
+  };
+}
+
+export function sanitizeStudentsLegacyPlans(
+  students: Student[],
+  plans: Plan[] = [],
+  plansHydrated: boolean = false
+): { list: Student[]; changed: boolean } {
+  let changed = false;
+  const list = students.map((student) => {
+    const cleaned = sanitizeStudentLegacyPlan(student, plans, plansHydrated);
+    if (cleaned !== student) {
+      changed = true;
+    }
+    return cleaned;
+  });
+  return { list, changed };
+}
 
 class StudentService {
   /**
@@ -78,9 +301,9 @@ class StudentService {
     this.saveToLocalStorage(updatedList);
     this.notifySubscribers(updatedList);
 
-    import('./firebaseDbService').then(({ saveDocToFirestore }) => {
-      saveDocToFirestore('students', studentToSave);
-    }).catch(err => {
+    import('./firebaseDbService').then(({ saveDocToFirestore }) =>
+      saveDocToFirestore('students', studentToSave)
+    ).catch(err => {
       console.warn('Sync student to firestore skipped:', err);
     });
 
@@ -97,9 +320,9 @@ class StudentService {
     this.saveToLocalStorage(filtered);
     this.notifySubscribers(filtered);
 
-    import('./firebaseDbService').then(({ deleteDocFromFirestore }) => {
-      deleteDocFromFirestore('students', id);
-    }).catch(err => {
+    import('./firebaseDbService').then(({ deleteDocFromFirestore }) =>
+      deleteDocFromFirestore('students', id)
+    ).catch(err => {
       console.warn('Delete student from firestore skipped:', err);
     });
 

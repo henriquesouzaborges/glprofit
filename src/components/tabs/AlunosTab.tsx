@@ -16,29 +16,40 @@ import {
   Download,
   MoreVertical,
   Link2,
-  Building2
+  Building2,
+  Trash2,
+  SlidersHorizontal
 } from 'lucide-react';
 import { 
+  CompanyPaymentMethod,
+  CompanyService,
   EmpresaCliente,
   FinancialTransaction, 
   PhysicalAssessmentData, 
   Plan, 
   Product, 
   Student, 
+  StudentContract,
   StudentStatus, 
   SystemUser, 
+  TabType,
   WellnessCheckin, 
   WorkoutPlan 
 } from '../../types';
 import { formatCurrency, formatDate, sendWhatsAppMessage } from '../../utils';
 import { FichaCompletaAlunoView } from './alunos/FichaCompletaAlunoView';
 import { EnviarLinkCadastroModal } from '../modals/EnviarLinkCadastroModal';
+import { GerenciarModulosAlunoModal } from '../modals/GerenciarModulosAlunoModal';
 import { isCompanyScopedUser, resolveActiveEmpresaForUser } from '../../services/studentInviteService';
+import { resolveStudentPlan } from '../../services/studentService';
 
 interface AlunosTabProps {
   students: Student[];
   plans?: Plan[];
   products?: Product[];
+  companyServices?: CompanyService[];
+  paymentMethods?: CompanyPaymentMethod[];
+  studentContracts?: StudentContract[];
   onOpenNewStudent: () => void;
   onSelectStudent?: (student: Student) => void;
   transactions?: FinancialTransaction[];
@@ -55,12 +66,17 @@ interface AlunosTabProps {
   empresasClientes?: EmpresaCliente[];
   gymName?: string;
   onOpenCadastroPreview?: (url: string) => void;
+  onDeleteStudent?: (student: Student) => Promise<void> | void;
+  onUpdateStudentModules?: (student: Student, allowedModules: TabType[]) => Promise<void> | void;
 }
 
 export const AlunosTab: React.FC<AlunosTabProps> = ({
   students,
   plans = [],
   products = [],
+  companyServices = [],
+  paymentMethods = [],
+  studentContracts = [],
   onOpenNewStudent,
   onSelectStudent,
   transactions = [],
@@ -76,13 +92,18 @@ export const AlunosTab: React.FC<AlunosTabProps> = ({
   currentUser,
   empresasClientes = [],
   gymName,
-  onOpenCadastroPreview
+  onOpenCadastroPreview,
+  onDeleteStudent,
+  onUpdateStudentModules
 }) => {
   const [selectedStudentForFullView, setSelectedStudentForFullView] = useState<Student | null>(initialSelectedStudent || null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('todos');
   const [companyFilter, setCompanyFilter] = useState<string>('todas');
   const [isInviteLinkModalOpen, setIsInviteLinkModalOpen] = useState(false);
+  const [confirmDeleteStudentId, setConfirmDeleteStudentId] = useState<string | null>(null);
+  const [deletingStudentId, setDeletingStudentId] = useState<string | null>(null);
+  const [managingModulesStudent, setManagingModulesStudent] = useState<Student | null>(null);
 
   const companyLocked = isCompanyScopedUser(currentUser, empresasClientes);
   const activeCompany = useMemo(
@@ -116,6 +137,9 @@ export const AlunosTab: React.FC<AlunosTabProps> = ({
         student={currentStudent}
         plans={plans}
         products={products}
+        companyServices={companyServices}
+        paymentMethods={paymentMethods}
+        studentContracts={studentContracts}
         onBack={() => {
           setSelectedStudentForFullView(null);
         }}
@@ -373,12 +397,22 @@ export const AlunosTab: React.FC<AlunosTabProps> = ({
 
                     {/* Plan */}
                     <td className="py-3 px-4">
-                      <div className="font-medium text-slate-900 text-xs">
-                        {student.planName}
-                      </div>
-                      <div className="text-xs text-slate-500 font-medium">
-                        {formatCurrency(student.planPrice)} / mês
-                      </div>
+                      {(() => {
+                        const resolvedPlan = resolveStudentPlan(student, plans);
+                        const cycleLabel = resolvedPlan.billingCycle === 'diaria' ? 'dia' : resolvedPlan.billingCycle;
+                        return (
+                          <>
+                            <div className="font-medium text-slate-900 text-xs">
+                              {resolvedPlan.hasPlan ? resolvedPlan.planName : 'Sem Plano Definido'}
+                            </div>
+                            <div className="text-xs text-slate-500 font-medium">
+                              {resolvedPlan.hasPlan
+                                ? `${formatCurrency(resolvedPlan.planPrice)} / ${cycleLabel}`
+                                : 'Nenhum plano cadastrado'}
+                            </div>
+                          </>
+                        );
+                      })()}
                     </td>
 
                     {/* Due Date */}
@@ -419,17 +453,70 @@ export const AlunosTab: React.FC<AlunosTabProps> = ({
 
 
 
+                        {onUpdateStudentModules && (
+                          <button
+                            type="button"
+                            onClick={() => setManagingModulesStudent(student)}
+                            className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 hover:text-indigo-800 hover:border-indigo-300 transition-all shadow-xs cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                            title="Gerenciar Módulos Disponíveis para este Aluno"
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600" />
+                            <span>Módulos</span>
+                          </button>
+                        )}
+
                         <button
                           onClick={() => {
                             setSelectedStudentForFullView(student);
                             onSelectStudent?.(student);
                           }}
-                          className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 transition-all shadow-xs cursor-pointer active:scale-95"
+                          className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 transition-all shadow-xs cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
                           title="Abrir Tela Central da Ficha do Aluno"
                         >
                           <FileText className="h-3.5 w-3.5 text-blue-600" />
                           <span>Ficha</span>
                         </button>
+
+                        {onDeleteStudent && (
+                          confirmDeleteStudentId === student.id ? (
+                            <div className="flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 shadow-xs">
+                              <button
+                                type="button"
+                                disabled={deletingStudentId === student.id}
+                                onClick={async () => {
+                                  setDeletingStudentId(student.id);
+                                  try {
+                                    await onDeleteStudent(student);
+                                  } finally {
+                                    setDeletingStudentId(null);
+                                    setConfirmDeleteStudentId(null);
+                                  }
+                                }}
+                                className="text-[11px] font-bold text-rose-700 hover:underline cursor-pointer px-1 disabled:opacity-50"
+                              >
+                                {deletingStudentId === student.id ? 'Excluindo...' : 'Confirmar'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingStudentId === student.id}
+                                onClick={() => setConfirmDeleteStudentId(null)}
+                                className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer px-1 disabled:opacity-50"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteStudentId(student.id)}
+                              className="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 transition-all shadow-xs cursor-pointer active:scale-95"
+                              title="Remover / Excluir Aluno"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                              <span>Excluir</span>
+                            </button>
+                          )
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -484,6 +571,18 @@ export const AlunosTab: React.FC<AlunosTabProps> = ({
         gymName={gymName}
         onOpenCadastroPreview={onOpenCadastroPreview}
       />
+
+      {/* Modal: Gerenciar Módulos Disponíveis do Aluno */}
+      {onUpdateStudentModules && (
+        <GerenciarModulosAlunoModal
+          isOpen={Boolean(managingModulesStudent)}
+          student={managingModulesStudent}
+          onClose={() => setManagingModulesStudent(null)}
+          onSaveModules={onUpdateStudentModules}
+          empresasClientes={empresasClientes}
+          currentUser={currentUser}
+        />
+      )}
     </div>
   );
 };

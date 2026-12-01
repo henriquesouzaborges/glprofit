@@ -22,12 +22,31 @@ import {
   deleteDocFromFirestore
 } from '../../../services/firebaseDbService';
 
-type PersistedExerciseItem = ExerciseCatalogItem & { isDeleted?: boolean };
+type PersistedExerciseItem = ExerciseCatalogItem & {
+  isDeleted?: boolean;
+  companyId?: string;
+  empresaId?: string;
+};
 
 interface ExerciseCatalogViewProps {
   onSelectExercise?: (exercise: ExerciseCatalogItem) => void;
   onAddCustomExercise?: (newEx: ExerciseCatalogItem) => void;
   targetSplitName?: string;
+  companyId?: string;
+}
+
+function sanitizeOptionalVideoUrl(raw?: string): string | undefined {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return undefined;
 }
 
 const MUSCLE_GROUPS: { id: MuscleGroup | 'Todos'; label: string }[] = [
@@ -65,8 +84,10 @@ const EQUIPMENTS: { id: ExerciseEquipment | 'Todos'; label: string }[] = [
 
 export const ExerciseCatalogView: React.FC<ExerciseCatalogViewProps> = ({
   onSelectExercise,
-  onAddCustomExercise
+  onAddCustomExercise,
+  companyId
 }) => {
+  const resolvedCompanyId = (companyId || 'matriz-gl-pro-fit').trim();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup | 'Todos'>('Todos');
   const [selectedEquipment, setSelectedEquipment] = useState<ExerciseEquipment | 'Todos'>('Todos');
@@ -223,7 +244,7 @@ export const ExerciseCatalogView: React.FC<ExerciseCatalogViewProps> = ({
     e.preventDefault();
     if (!customName.trim()) return;
 
-    const newEx: ExerciseCatalogItem = {
+    const newEx: PersistedExerciseItem = {
       id: `custom-ex-${Date.now()}`,
       name: customName.trim(),
       muscleGroup: customMuscle,
@@ -231,8 +252,10 @@ export const ExerciseCatalogView: React.FC<ExerciseCatalogViewProps> = ({
       difficulty: customDifficulty,
       primaryMuscle: customMuscle,
       instructions: customInstructions ? customInstructions.split('\n').filter(Boolean) : ['Executar com cadência controlada e respiração fluida.'],
-      videoUrl: customVideoUrl.trim() || undefined,
-      isCustom: true
+      videoUrl: sanitizeOptionalVideoUrl(customVideoUrl),
+      isCustom: true,
+      companyId: resolvedCompanyId,
+      empresaId: resolvedCompanyId
     };
 
     if (onAddCustomExercise) {
@@ -258,7 +281,8 @@ export const ExerciseCatalogView: React.FC<ExerciseCatalogViewProps> = ({
     e.preventDefault();
     if (!editingExercise || !editName.trim()) return;
 
-    const updatedEx: ExerciseCatalogItem = {
+    const existingTyped = editingExercise as PersistedExerciseItem;
+    const updatedEx: PersistedExerciseItem = {
       ...editingExercise,
       name: editName.trim(),
       muscleGroup: editMuscle,
@@ -266,7 +290,13 @@ export const ExerciseCatalogView: React.FC<ExerciseCatalogViewProps> = ({
       difficulty: editDifficulty,
       primaryMuscle: editMuscle,
       instructions: editInstructions ? editInstructions.split('\n').filter(Boolean) : editingExercise.instructions,
-      videoUrl: editVideoUrl.trim() || undefined
+      videoUrl: sanitizeOptionalVideoUrl(editVideoUrl),
+      ...(existingTyped.isCustom || existingTyped.companyId
+        ? {
+            companyId: existingTyped.companyId || resolvedCompanyId,
+            empresaId: existingTyped.empresaId || existingTyped.companyId || resolvedCompanyId
+          }
+        : {})
     };
 
     persistOverrideLocally(prev => [updatedEx, ...prev.filter(item => item.id !== updatedEx.id)]);

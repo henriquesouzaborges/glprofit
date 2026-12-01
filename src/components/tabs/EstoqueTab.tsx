@@ -20,6 +20,7 @@ interface EstoqueTabProps {
   products?: Product[];
   stockMovements?: StockMovement[];
   suppliers?: Supplier[];
+  currentUserName?: string;
   onAddProduct: (prod: Product) => void;
   onAddStockMovement: (mov: StockMovement) => void;
   onUpdateProductStock: (productId: string, newStock: number) => void;
@@ -29,6 +30,7 @@ export const EstoqueTab: React.FC<EstoqueTabProps> = ({
   products = [],
   stockMovements = [],
   suppliers = [],
+  currentUserName,
   onAddProduct,
   onAddStockMovement,
   onUpdateProductStock
@@ -88,7 +90,7 @@ export const EstoqueTab: React.FC<EstoqueTabProps> = ({
       quantity: qty,
       date: 'Hoje às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
       reason: entryReason,
-      responsible: 'Gianluca Marinho',
+      responsible: currentUserName || 'Responsável da Unidade',
       costUnit: Number(entryCost) || prod.costPrice
     };
     onAddStockMovement(mov);
@@ -111,7 +113,7 @@ export const EstoqueTab: React.FC<EstoqueTabProps> = ({
       quantity: qty,
       date: 'Hoje às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
       reason: exitReason,
-      responsible: 'Gianluca Marinho'
+      responsible: currentUserName || 'Responsável da Unidade'
     };
     onAddStockMovement(mov);
     setShowExitModal(false);

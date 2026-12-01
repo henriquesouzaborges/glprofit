@@ -8,7 +8,8 @@
         "id": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "maxLength": 128 },
-        "role": { "type": "string", "enum": ["admin", "gerente", "treinador", "recepcao", "financeiro", "aluno"] },
+        "role": { "type": "string", "enum": ["admin", "empresa", "gerente", "treinador", "recepcao", "financeiro", "aluno", "student"] },
+        "cargoLabel": { "type": "string", "maxLength": 64 },
         "phone": { "type": "string", "maxLength": 32 },
         "department": { "type": "string", "maxLength": 64 },
         "active": { "type": "boolean" },
@@ -53,7 +54,8 @@
         "invitedByUserId": { "type": "string", "maxLength": 128 },
         "invitedByEmail": { "type": "string", "maxLength": 128 },
         "inviteToken": { "type": "string", "maxLength": 128 },
-        "registrationSource": { "type": "string", "enum": ["manual", "link_convite", "auto_cadastro"] }
+        "registrationSource": { "type": "string", "enum": ["manual", "link_convite", "auto_cadastro"] },
+        "allowedModules": { "type": "array" }
       },
       "required": ["id", "name", "status", "companyId", "consentLgpd"]
     },
@@ -63,18 +65,34 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 128 },
         "razaoSocial": { "type": "string", "maxLength": 128 },
         "cnpj": { "type": "string", "maxLength": 32 },
+        "ownerName": { "type": "string", "maxLength": 128 },
         "responsavel": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "planName": { "type": "string", "maxLength": 128 },
+        "monthlyValue": { "type": "number" },
         "valorMensal": { "type": "number" },
+        "maxUsers": { "type": "number" },
         "limiteUsuarios": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 32 },
         "vencimento": { "type": "string", "maxLength": 32 },
-        "status": { "type": "string", "enum": ["ativo", "bloqueado"] },
+        "activatedAt": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["ativo", "bloqueado", "pendente"] },
+        "logoUrl": { "type": "string" },
+        "welcomeEmailFailed": { "type": "boolean" },
         "allowedModules": { "type": "array" },
         "linkedStudents": { "type": "array" },
-        "linkedStudentIds": { "type": "array" }
+        "linkedStudentIds": { "type": "array" },
+        "address": { "type": "string", "maxLength": 256 },
+        "city": { "type": "string", "maxLength": 128 },
+        "state": { "type": "string", "maxLength": 16 },
+        "pixKey": { "type": "string", "maxLength": 128 },
+        "welcomeMessage": { "type": "string", "maxLength": 512 }
       },
-      "required": ["id", "razaoSocial", "cnpj", "status"]
+      "required": ["id", "name", "email", "cnpj", "status"]
     },
     "Plan": {
       "title": "Plan",
@@ -477,19 +495,29 @@
     },
     "ExerciseLoadLog": {
       "title": "ExerciseLoadLog",
-      "description": "Histórico de progressão de carga e 1RM do aluno",
+      "description": "Histórico real de progressão de carga e 1RM após conclusão de treino",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "studentId": { "type": "string", "maxLength": 128 },
+        "studentUserId": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "empresaId": { "type": "string", "maxLength": 128 },
+        "workoutId": { "type": "string", "maxLength": 128 },
+        "workoutTitle": { "type": "string", "maxLength": 128 },
+        "splitName": { "type": "string", "maxLength": 128 },
         "exerciseId": { "type": "string", "maxLength": 128 },
         "exerciseName": { "type": "string", "maxLength": 128 },
         "weightKg": { "type": "number" },
         "reps": { "type": "number" },
+        "setsCompleted": { "type": "number" },
+        "estimated1RM": { "type": "number" },
         "date": { "type": "string", "maxLength": 64 },
-        "rpe": { "type": "number" }
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "rpe": { "type": "number" },
+        "source": { "type": "string", "enum": ["treino_do_dia", "manual"] }
       },
-      "required": ["id", "studentId", "exerciseId", "weightKg", "date"]
+      "required": ["id", "studentId", "exerciseName", "weightKg", "reps", "estimated1RM", "date"]
     },
     "SecurityAuditLog": {
       "title": "SecurityAuditLog",
@@ -550,6 +578,330 @@
         "linkedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "empresaId", "userId", "studentId", "email", "linkedAt"]
+    },
+    "StudentEvaluation": {
+      "title": "StudentEvaluation",
+      "description": "Avaliação física importada ou registrada para o aluno",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "empresaId": { "type": "string", "maxLength": 128 },
+        "importedAt": { "type": "string", "maxLength": 64 },
+        "source": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "studentId"]
+    },
+    "StudentDietPlan": {
+      "title": "StudentDietPlan",
+      "description": "Plano alimentar importado ou registrado para o aluno",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "empresaId": { "type": "string", "maxLength": 128 },
+        "importedAt": { "type": "string", "maxLength": 64 },
+        "source": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "studentId"]
+    },
+    "PartnerSchoolLicense": {
+      "title": "PartnerSchoolLicense",
+      "description": "Licença e controle de vencimento de empresas parceiras",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "schoolName": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 128 },
+        "expirationDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["ativa", "vencendo", "expirada", "bloqueada"] }
+      },
+      "required": ["id", "schoolName", "email", "expirationDate", "status"]
+    },
+    "ContractTemplate": {
+      "title": "ContractTemplate",
+      "description": "Modelo de contrato configurável da empresa com versionamento e variáveis dinâmicas",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "titulo": { "type": "string", "maxLength": 120 },
+        "corpo": { "type": "string", "maxLength": 50000 },
+        "planoId": { "type": "string", "maxLength": 128 },
+        "versao": { "type": "number" },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "ativo": { "type": "boolean" }
+      },
+      "required": ["id", "titulo", "corpo", "versao", "companyId", "createdAt", "updatedAt", "createdBy", "updatedBy", "ativo"]
+    },
+    "StudentContract": {
+      "title": "StudentContract",
+      "description": "Snapshot imutável de contrato emitido para um aluno específico",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "alunoId": { "type": "string", "maxLength": 128 },
+        "alunoNome": { "type": "string", "maxLength": 128 },
+        "modeloId": { "type": "string", "maxLength": 128 },
+        "modeloTitulo": { "type": "string", "maxLength": 120 },
+        "versaoModelo": { "type": "number" },
+        "textoGerado": { "type": "string", "maxLength": 60000 },
+        "geradoEm": { "type": "string", "maxLength": 64 },
+        "geradoPor": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "ativo": { "type": "boolean" }
+      },
+      "required": ["id", "alunoId", "modeloId", "versaoModelo", "textoGerado", "geradoEm", "geradoPor", "companyId", "ativo"]
+    },
+    "CompanyLocation": {
+      "title": "CompanyLocation",
+      "description": "Unidade física ou local de atendimento vinculado à empresa",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nome": { "type": "string", "maxLength": 120 },
+        "endereco": { "type": "string", "maxLength": 200 },
+        "numero": { "type": "string", "maxLength": 32 },
+        "bairro": { "type": "string", "maxLength": 100 },
+        "cidade": { "type": "string", "maxLength": 100 },
+        "uf": { "type": "string", "maxLength": 2 },
+        "cep": { "type": "string", "maxLength": 16 },
+        "telefone": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 128 },
+        "responsavelNome": { "type": "string", "maxLength": 128 },
+        "horarioFuncionamento": { "type": "string", "maxLength": 200 },
+        "capacidadeTotal": { "type": "number" },
+        "descricao": { "type": "string", "maxLength": 500 },
+        "fotos": { "type": "array" },
+        "principal": { "type": "boolean" },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "ativo": { "type": "boolean" }
+      },
+      "required": ["id", "nome", "endereco", "numero", "bairro", "cidade", "uf", "cep", "principal", "companyId", "ativo"]
+    },
+    "CompanyGoal": {
+      "title": "CompanyGoal",
+      "description": "Meta financeira ou operacional com cálculo real em tempo real",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nome": { "type": "string", "maxLength": 120 },
+        "categoria": { "type": "string", "enum": ["financeira", "operacional"] },
+        "indicador": { "type": "string", "enum": ["receita_mensal", "ticket_medio", "inadimplencia_maxima", "novos_alunos", "taxa_retencao", "frequencia_media", "taxa_ocupacao"] },
+        "valorAlvo": { "type": "number" },
+        "sentido": { "type": "string", "enum": ["maior_ou_igual", "menor_ou_igual"] },
+        "periodo": { "type": "string", "enum": ["mensal", "trimestral", "anual"] },
+        "mesReferencia": { "type": "string", "maxLength": 16 },
+        "localId": { "type": "string", "maxLength": 128 },
+        "responsavelId": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "ativo": { "type": "boolean" }
+      },
+      "required": ["id", "nome", "categoria", "indicador", "valorAlvo", "sentido", "periodo", "mesReferencia", "companyId", "ativo"]
+    },
+    "CompanyPaymentMethod": {
+      "title": "CompanyPaymentMethod",
+      "description": "Meio de pagamento configurado pela empresa para PDV, Lanchonete e Financeiro",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nome": { "type": "string", "maxLength": 80 },
+        "tipo": { "type": "string", "enum": ["pix", "cartao_credito", "cartao_debito", "dinheiro", "boleto", "transferencia", "link_cartao"] },
+        "chavePixTipo": { "type": "string", "enum": ["cpf", "cnpj", "email", "telefone", "aleatoria"] },
+        "chavePix": { "type": "string", "maxLength": 128 },
+        "taxaPercentual": { "type": "number" },
+        "diasRecebimento": { "type": "number" },
+        "parcelasMaximas": { "type": "number" },
+        "contaDestino": { "type": "string", "maxLength": 128 },
+        "ordem": { "type": "number" },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "ativo": { "type": "boolean" }
+      },
+      "required": ["id", "nome", "tipo", "taxaPercentual", "diasRecebimento", "ordem", "companyId", "ativo"]
+    },
+    "CompanyModality": {
+      "title": "CompanyModality",
+      "description": "Modalidade esportiva ou de treino vinculada às turmas e especialidades",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nome": { "type": "string", "maxLength": 80 },
+        "categoria": { "type": "string", "enum": ["musculacao", "lutas", "natacao", "pilates", "funcional", "spinning", "futebol_futsal", "danca", "outra"] },
+        "duracaoPadraoMinutos": { "type": "number" },
+        "capacidadePadrao": { "type": "number" },
+        "localPadraoId": { "type": "string", "maxLength": 128 },
+        "professoresIds": { "type": "array" },
+        "cor": { "type": "string", "maxLength": 16 },
+        "descricao": { "type": "string", "maxLength": 300 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "ativo": { "type": "boolean" }
+      },
+      "required": ["id", "nome", "categoria", "duracaoPadraoMinutos", "capacidadePadrao", "cor", "companyId", "ativo"]
+    },
+    "CompanyService": {
+      "title": "CompanyService",
+      "description": "Serviço adicional ou avulso oferecido pela empresa",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nome": { "type": "string", "maxLength": 100 },
+        "categoria": { "type": "string", "enum": ["personal", "avaliacao", "consulta_nutricional", "locacao", "day_use", "outro"] },
+        "precoBase": { "type": "number" },
+        "unidadeCobranca": { "type": "string", "enum": ["sessao", "pacote", "mensal", "unico"] },
+        "quantidadePacote": { "type": "number" },
+        "duracaoMinutos": { "type": "number" },
+        "exigeProfessor": { "type": "boolean" },
+        "comissaoProfessorPercentual": { "type": "number" },
+        "descricao": { "type": "string", "maxLength": 300 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "ativo": { "type": "boolean" }
+      },
+      "required": ["id", "nome", "categoria", "precoBase", "unidadeCobranca", "exigeProfessor", "companyId", "ativo"]
+    },
+    "AiUsage": {
+      "title": "AiUsage",
+      "description": "Controle server-side de taxa de chamadas à rota de IA por UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "lastCallAt": { "type": "string", "maxLength": 64 },
+        "countInWindow": { "type": "number" }
+      },
+      "required": ["uid", "lastCallAt", "countInWindow"]
+    },
+    "FolhaPontoEvento": {
+      "title": "FolhaPontoEvento",
+      "description": "Evento avulso ou aula especial vinculada à folha de ponto dos professores",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 32 },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "durationHours": { "type": "number" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 128 },
+        "location": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 512 },
+        "companyId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "name", "date", "durationHours"]
+    },
+    "ProfessorCommitment": {
+      "title": "ProfessorCommitment",
+      "description": "Compromisso pessoal ou plantão agendado na agenda da equipe técnica",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 32 },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "type": { "type": "string", "enum": ["plantao", "avaliacao", "reuniao", "substituicao", "personal"] },
+        "location": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 512 },
+        "completed": { "type": "boolean" },
+        "companyId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "teacherId", "title", "date"]
+    },
+    "ElencoGroup": {
+      "title": "ElencoGroup",
+      "description": "Grupo ou categoria de elenco monitorada no módulo de Bem-Estar & Hooper",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "rawId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 64 },
+        "color": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 300 },
+        "studentIds": { "type": "array" },
+        "companyId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "name", "category"]
+    },
+    "WellnessCheckin": {
+      "title": "WellnessCheckin",
+      "description": "Check-in diário de bem-estar, sono, PSE, EVA, PSR, carga Foster e mapa de dor",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentUserId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 32 },
+        "period": { "type": "string", "enum": ["manha", "tarde", "noite"] },
+        "hooperIndex": { "type": "number" },
+        "readinessScore": { "type": "number" },
+        "readinessStatus": { "type": "string", "enum": ["otimo", "moderado", "alerta"] },
+        "companyId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "studentId", "date", "period", "readinessScore"]
+    },
+    "PhysicalAssessment": {
+      "title": "PhysicalAssessment",
+      "description": "Laudo consolidado de avaliação física cineantropométrica e de performance do aluno",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentUserId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 32 },
+        "evaluator": { "type": "string", "maxLength": 128 },
+        "protocolName": { "type": "string", "maxLength": 128 },
+        "weightKg": { "type": "number" },
+        "heightCm": { "type": "number" },
+        "bmi": { "type": "number" },
+        "companyId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "studentId", "date", "weightKg", "heightCm"]
+    },
+    "AssessmentSubRecord": {
+      "title": "AssessmentSubRecord",
+      "description": "Registro detalhado por sub-protocolo de avaliação física, rascunho ou biblioteca de testes personalizados",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "moduleKey": { "type": "string", "maxLength": 64 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentUserId": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "moduleKey", "updatedAt"]
     }
   },
   "firestore": {
@@ -692,6 +1044,74 @@
     "/company_student_links/{linkId}": {
       "schema": "CompanyStudentLink",
       "description": "Vínculos automáticos de e-mail e userId de alunos às empresas clientes"
+    },
+    "/student_evaluations/{evaluationId}": {
+      "schema": "StudentEvaluation",
+      "description": "Avaliações físicas registradas ou migradas por aluno"
+    },
+    "/student_diet_plans/{planId}": {
+      "schema": "StudentDietPlan",
+      "description": "Planos alimentares registrados ou migrados por aluno"
+    },
+    "/partner_school_licenses/{licenseId}": {
+      "schema": "PartnerSchoolLicense",
+      "description": "Licenças e datas de renovação gerenciadas pelo Administrador Master"
+    },
+    "/contract_templates/{templateId}": {
+      "schema": "ContractTemplate",
+      "description": "Modelos de contrato versionados da empresa"
+    },
+    "/student_contracts/{contractId}": {
+      "schema": "StudentContract",
+      "description": "Contratos emitidos em snapshot imutável por aluno"
+    },
+    "/locations/{locationId}": {
+      "schema": "CompanyLocation",
+      "description": "Locais e unidades físicas cadastradas pela empresa"
+    },
+    "/goals/{goalId}": {
+      "schema": "CompanyGoal",
+      "description": "Metas financeiras e operacionais monitoradas no Gerencial"
+    },
+    "/payment_methods/{methodId}": {
+      "schema": "CompanyPaymentMethod",
+      "description": "Métodos de pagamento configurados pela empresa"
+    },
+    "/modalities/{modalityId}": {
+      "schema": "CompanyModality",
+      "description": "Modalidades esportivas e de aula configuradas pela empresa"
+    },
+    "/services/{serviceId}": {
+      "schema": "CompanyService",
+      "description": "Serviços adicionais e pacotes configurados pela empresa"
+    },
+    "/ai_usage/{uid}": {
+      "schema": "AiUsage",
+      "description": "Contador de chamadas de IA gerenciado exclusivamente pelo servidor"
+    },
+    "/folha_eventos/{eventoId}": {
+      "schema": "FolhaPontoEvento",
+      "description": "Eventos avulsos da folha de ponto e agenda dos professores"
+    },
+    "/professor_commitments/{commitmentId}": {
+      "schema": "ProfessorCommitment",
+      "description": "Compromissos pessoais e plantões cadastrados na agenda do professor"
+    },
+    "/elenco_groups/{groupId}": {
+      "schema": "ElencoGroup",
+      "description": "Grupos e categorias do elenco monitorados no módulo de Bem-Estar"
+    },
+    "/wellness_checkins/{checkinId}": {
+      "schema": "WellnessCheckin",
+      "description": "Registros diários de check-in de bem-estar, sono, PSE, EVA e prontidão"
+    },
+    "/physical_assessments/{assessmentId}": {
+      "schema": "PhysicalAssessment",
+      "description": "Laudos e sessões concluídas de avaliação física por aluno"
+    },
+    "/assessment_sub_records/{recordId}": {
+      "schema": "AssessmentSubRecord",
+      "description": "Dados individuais por protocolo de avaliação, rascunhos de sessão e biblioteca personalizada"
     }
   }
 }

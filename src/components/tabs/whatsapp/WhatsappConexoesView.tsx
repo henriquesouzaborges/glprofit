@@ -58,7 +58,7 @@ export const WhatsappConexoesView: React.FC<WhatsappConexoesViewProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold text-slate-900">
-                  Instância WhatsApp Business VB SPORT
+                  Instância WhatsApp Business
                 </h3>
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -133,7 +133,7 @@ export const WhatsappConexoesView: React.FC<WhatsappConexoesViewProps> = ({
 
         <div className="space-y-3 text-xs">
           <div>
-            <label className="font-bold text-slate-700 block mb-1">URL do Webhook VB SPORT:</label>
+            <label className="font-bold text-slate-700 block mb-1">URL do Webhook:</label>
             <div className="flex gap-2">
               <input
                 type="text"
@@ -172,7 +172,7 @@ export const WhatsappConexoesView: React.FC<WhatsappConexoesViewProps> = ({
         <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
           <span className="inline-flex items-center gap-1.5 text-slate-700 font-bold">
             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-            Instância Ativa (ID 37054276)
+            {connection.companyId ? `Instância Ativa (ID ${connection.companyId})` : 'Instância pronta para pareamento'}
           </span>
 
           <button
@@ -191,13 +191,13 @@ export const WhatsappConexoesView: React.FC<WhatsappConexoesViewProps> = ({
           <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl border border-slate-200 text-center space-y-4">
             <h3 className="text-sm font-bold text-slate-900">Escanear QR Code WhatsApp</h3>
             <p className="text-xs text-slate-500">
-              Abra o WhatsApp no celular comercial da VB SPORT, vá em <strong>Aparelhos Conectados &gt; Conectar Aparelho</strong> e aponte a câmera.
+              Abra o WhatsApp no celular comercial da unidade, vá em <strong>Aparelhos Conectados &gt; Conectar Aparelho</strong> e aponte a câmera.
             </p>
 
             {/* QR Code placeholder mockup */}
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 inline-block mx-auto">
               <img
-                src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=https://vbsport.com.br/whatsapp/connect"
+                src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=https://glprofit.com.br/whatsapp/connect"
                 alt="QR Code WhatsApp Oficial"
                 className="h-44 w-44 mx-auto rounded"
               />

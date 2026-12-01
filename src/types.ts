@@ -34,9 +34,18 @@ export interface Student {
   invitedByEmail?: string;
   inviteToken?: string;
   registrationSource?: 'manual' | 'link_convite' | 'auto_cadastro';
+  allowedModules?: TabType[];
 }
 
-export type PaymentMethod = 'pix' | 'cartao_credito' | 'cartao_debito' | 'dinheiro' | 'boleto';
+export type PaymentMethod =
+  | 'pix'
+  | 'cartao_credito'
+  | 'cartao_debito'
+  | 'dinheiro'
+  | 'boleto'
+  | 'transferencia'
+  | 'link_cartao'
+  | string;
 
 export type FinanceiroSubTab = 
   | 'receber' 
@@ -53,21 +62,46 @@ export interface FinancialTransaction {
   description: string;
   amount: number;
   paymentMethod: PaymentMethod;
+  paymentMethodId?: string;
+  paymentMethodName?: string;
   date: string;
   dueDate?: string;
   status: 'pago' | 'pendente' | 'vencido';
   studentId?: string;
   studentName?: string;
+  studentUserId?: string;
+  companyId?: string;
+  empresaId?: string;
 }
+
+export type PlanType = 'diaria' | 'mensal' | 'trimestral' | 'semestral' | 'anual' | 'avulso';
 
 export interface Plan {
   id: string;
   name: string;
+  nome?: string;
+  tipo?: PlanType;
+  duracaoMeses?: number;
   price: number;
+  valor?: number;
+  valorMatricula?: number;
+  valorPromocional?: number;
   billingCycle: 'mensal' | 'trimestral' | 'semestral' | 'anual' | 'diaria';
   modalities: string[];
+  modalidadesIncluidas?: string[];
+  limiteAcessosSemana?: number;
+  renovacaoAutomatica?: boolean;
   activeStudentsCount: number;
   description: string;
+  descricao?: string;
+  cor?: string;
+  ativo?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+  createdBy?: string;
+  updatedBy?: string;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export interface Product {
@@ -80,6 +114,8 @@ export interface Product {
   minStock?: number;
   sku: string;
   image?: string;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export interface EnrolledStudent {
@@ -94,7 +130,8 @@ export interface EnrolledStudent {
 export interface ClassSession {
   id: string;
   title: string;
-  modality: 'Musculação' | 'CrossFit / Funcional' | 'Spinning' | 'Natação' | 'Muay Thai / Lutas' | 'Pilates';
+  modality: string;
+  modalityId?: string;
   instructor: string;
   time: string;
   duration: string;
@@ -102,6 +139,9 @@ export interface ClassSession {
   capacity: number;
   enrolledStudents: EnrolledStudent[];
   room: string;
+  locationId?: string;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export type MuscleGroup = 
@@ -177,6 +217,10 @@ export interface WorkoutPlan {
   id: string;
   studentId: string;
   studentName: string;
+  studentUserId?: string;
+  studentEmail?: string;
+  companyId?: string;
+  empresaId?: string;
   title: string;
   objective: string;
   level: 'Iniciante' | 'Intermediário' | 'Avançado';
@@ -261,12 +305,22 @@ export interface LessonPlan {
 export interface ExerciseLoadLog {
   id: string;
   studentId: string;
+  studentUserId?: string;
+  companyId?: string;
+  empresaId?: string;
+  workoutId?: string;
+  workoutTitle?: string;
+  splitName?: string;
+  exerciseId?: string;
   exerciseName: string;
   date: string;
+  completedAt?: string;
   weightKg: number;
   reps: number;
+  setsCompleted?: number;
   estimated1RM: number;
   rpe?: number; // Percepção de esforço 1-10
+  source?: 'treino_do_dia' | 'manual';
 }
 
 export interface PhysicalAssessmentTest {
@@ -285,7 +339,10 @@ export interface PhysicalAssessmentTest {
 export interface PhysicalAssessmentData {
   id: string;
   studentId: string;
+  studentUserId?: string;
   studentName: string;
+  companyId?: string;
+  empresaId?: string;
   date: string;
   evaluator: string;
   objective: string;
@@ -399,7 +456,10 @@ export type CheckinPeriod = 'manha' | 'tarde' | 'noite';
 export interface WellnessCheckin {
   id: string;
   studentId: string;
+  studentUserId?: string;
   studentName: string;
+  companyId?: string;
+  empresaId?: string;
   date: string;
   period: CheckinPeriod; // Manhã, Tarde, Noite
   time?: string;
@@ -449,6 +509,8 @@ export interface Lead {
   source?: string;
   assignedTo?: string;
   scheduledDate?: string;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export interface CrmActivity {
@@ -464,6 +526,8 @@ export interface CrmActivity {
   status: 'pendente' | 'concluida' | 'atrasada';
   assignedTo: string;
   createdAt: string;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export interface CrmAutomation {
@@ -478,6 +542,8 @@ export interface CrmAutomation {
   conversionRate: string;
   messageTemplate: string;
   targetStage: LeadStage;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export interface SatisfactionSurveyResponse {
@@ -497,6 +563,8 @@ export interface SatisfactionSurveyResponse {
   date: string;
   sentiment: 'positivo' | 'neutro' | 'negativo';
   resolved?: boolean;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export interface GymSettings {
@@ -512,15 +580,17 @@ export interface GymSettings {
   autoBlockOverdue: boolean;
   pixKey: string;
   welcomeMessage: string;
+  logoUrl?: string;
 }
 
-export type SystemUserRole = 'admin' | 'gerente' | 'treinador' | 'recepcao' | 'financeiro' | 'aluno';
+export type SystemUserRole = 'admin' | 'empresa' | 'gerente' | 'treinador' | 'recepcao' | 'financeiro' | 'aluno' | 'student';
 
 export interface SystemUser {
   id: string;
   name: string;
   email: string;
   role: SystemUserRole;
+  cargoLabel?: string;
   phone?: string;
   avatar?: string;
   department?: string;
@@ -538,6 +608,7 @@ export interface SystemUser {
   consentLgpd?: boolean;
   consentLgpdDate?: string;
   consentLgpdVersion?: string;
+  specialties?: string[];
 }
 
 export interface ComandaItem {
@@ -562,7 +633,11 @@ export interface Comanda {
   items: ComandaItem[];
   total: number;
   paymentMethod?: PaymentMethod;
+  paymentMethodId?: string;
+  paymentMethodName?: string;
   notes?: string;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export interface StockMovement {
@@ -575,6 +650,8 @@ export interface StockMovement {
   reason: string;
   responsible: string;
   costUnit?: number;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export interface Supplier {
@@ -585,6 +662,8 @@ export interface Supplier {
   email: string;
   contactPerson: string;
   category: string;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export interface PayRecurringCharge {
@@ -598,6 +677,8 @@ export interface PayRecurringCharge {
   nextChargeDate: string;
   status: 'ativa' | 'pausada' | 'falha' | 'cancelada';
   lastChargeStatus?: 'sucesso' | 'recusado' | 'pendente';
+  companyId?: string;
+  empresaId?: string;
 }
 
 export interface PaymentLink {
@@ -609,11 +690,13 @@ export interface PaymentLink {
   expiresAt: string;
   status: 'ativo' | 'pago' | 'expirado';
   clicksCount: number;
+  companyId?: string;
+  empresaId?: string;
 }
 
 export type ProfessoresSubTab = 'folha_ponto' | 'tarefas' | 'agenda';
 
-export type AgendaSubTab = 'calendario' | 'grade' | 'locacoes' | 'jogos' | 'eventos';
+export type AgendaSubTab = 'calendario' | 'grade' | 'locacoes' | 'eventos';
 
 export type TreinoSubTab = 
   | 'plano_treino'
@@ -647,7 +730,7 @@ export type NutricaoSubTab =
   | 'metas_hidratacao' 
   | 'tabela_alimentos';
 
-export type CalendarEventCategory = 'grade_turma' | 'locacao' | 'evento_jogo' | 'evento_diverso';
+export type CalendarEventCategory = 'grade_turma' | 'locacao' | 'evento_diverso';
 
 export interface CalendarEvent {
   id: string;
@@ -666,14 +749,12 @@ export interface CalendarEvent {
   description?: string;
   status: 'confirmado' | 'em_andamento' | 'cancelado' | 'finalizado';
   tag?: string;
+  companyId?: string;
+  empresaId?: string;
   extraDetails?: {
     renterName?: string;
     renterDocument?: string;
     depositPaid?: boolean;
-    sport?: string;
-    teamsCount?: number;
-    matchType?: string;
-    prizes?: string;
     eventType?: string;
     speaker?: string;
     certificate?: boolean;
@@ -810,8 +891,16 @@ export interface EmpresaCliente {
   maxUsers: number;
   notes?: string;
   logoUrl?: string;
+  welcomeEmailFailed?: boolean;
+  authUid?: string;
+  authProvisioned?: boolean;
   linkedStudents?: LinkedStudentInfo[];
   linkedStudentIds?: string[];
+  address?: string;
+  city?: string;
+  state?: string;
+  pixKey?: string;
+  welcomeMessage?: string;
 }
 
 export interface StudentRegistrationInvite {
@@ -884,13 +973,173 @@ export const DEFAULT_STUDENT_FALLBACK: Student = {
   cpf: '000.000.000-00',
   birthDate: '1995-01-01',
   status: 'ativo',
-  planId: 'p1',
-  planName: 'Plano Musculação',
-  planPrice: 120,
+  planId: '',
+  planName: 'Sem Plano Definido',
+  planPrice: 0,
   startDate: '2026-01-01',
   endDate: '2026-12-31',
   dueDate: '2026-12-10',
   pendingAmount: 0
 };
+
+// ==========================================
+// Tarefa B v4.0.15 — Cadastros da Empresa
+// ==========================================
+
+export interface AuditMetadataFields {
+  companyId: string;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  updatedBy: string;
+  ativo: boolean;
+}
+
+export interface ContractTemplate extends AuditMetadataFields {
+  id: string;
+  titulo: string;
+  corpo: string;
+  planoId?: string;
+  versao: number;
+}
+
+export interface StudentContract extends AuditMetadataFields {
+  id: string;
+  alunoId: string;
+  alunoNome?: string;
+  modeloId: string;
+  modeloTitulo?: string;
+  versaoModelo: number;
+  textoGerado: string;
+  geradoEm: string;
+  geradoPor: string;
+}
+
+export interface CompanyLocation extends AuditMetadataFields {
+  id: string;
+  nome: string;
+  endereco: string;
+  numero: string;
+  bairro: string;
+  cidade: string;
+  uf: string;
+  cep: string;
+  telefone?: string;
+  email?: string;
+  responsavelNome?: string;
+  horarioFuncionamento?: string;
+  capacidadeTotal?: number;
+  descricao?: string;
+  fotos?: string[];
+  principal: boolean;
+}
+
+export type GoalCategory = 'financeira' | 'operacional';
+
+export type GoalIndicator =
+  | 'receita_mensal'
+  | 'ticket_medio'
+  | 'inadimplencia_maxima'
+  | 'novos_alunos'
+  | 'taxa_retencao'
+  | 'frequencia_media'
+  | 'taxa_ocupacao';
+
+export type GoalDirection = 'maior_ou_igual' | 'menor_ou_igual';
+export type GoalPeriod = 'mensal' | 'trimestral' | 'anual';
+
+export interface CompanyGoal extends AuditMetadataFields {
+  id: string;
+  nome: string;
+  categoria: GoalCategory;
+  indicador: GoalIndicator;
+  valorAlvo: number;
+  sentido: GoalDirection;
+  periodo: GoalPeriod;
+  mesReferencia: string;
+  localId?: string;
+  responsavelId?: string;
+}
+
+export interface GoalComputedProgress {
+  hasData: boolean;
+  currentValue: number;
+  formattedCurrent: string;
+  formattedTarget: string;
+  percent: number;
+  status: 'verde' | 'amarelo' | 'vermelho' | 'sem_dados';
+  detailLabel: string;
+}
+
+export type PaymentMethodType =
+  | 'pix'
+  | 'cartao_credito'
+  | 'cartao_debito'
+  | 'dinheiro'
+  | 'boleto'
+  | 'transferencia'
+  | 'link_cartao';
+
+export type PixKeyType = 'cpf' | 'cnpj' | 'email' | 'telefone' | 'aleatoria';
+
+export interface CompanyPaymentMethod extends AuditMetadataFields {
+  id: string;
+  nome: string;
+  tipo: PaymentMethodType;
+  chavePixTipo?: PixKeyType;
+  chavePix?: string;
+  taxaPercentual: number;
+  diasRecebimento: number;
+  parcelasMaximas?: number;
+  contaDestino?: string;
+  ordem: number;
+}
+
+export type ModalityCategory =
+  | 'musculacao'
+  | 'lutas'
+  | 'natacao'
+  | 'pilates'
+  | 'funcional'
+  | 'spinning'
+  | 'futebol_futsal'
+  | 'danca'
+  | 'outra';
+
+export interface CompanyModality extends AuditMetadataFields {
+  id: string;
+  nome: string;
+  categoria: ModalityCategory;
+  duracaoPadraoMinutos: number;
+  capacidadePadrao: number;
+  localPadraoId?: string;
+  professoresIds?: string[];
+  cor: string;
+  descricao?: string;
+}
+
+export type ServiceCategory =
+  | 'personal'
+  | 'avaliacao'
+  | 'consulta_nutricional'
+  | 'locacao'
+  | 'day_use'
+  | 'outro';
+
+export type ServiceBillingUnit = 'sessao' | 'pacote' | 'mensal' | 'unico';
+
+export interface CompanyService extends AuditMetadataFields {
+  id: string;
+  nome: string;
+  categoria: ServiceCategory;
+  precoBase: number;
+  unidadeCobranca: ServiceBillingUnit;
+  quantidadePacote?: number;
+  duracaoMinutos?: number;
+  exigeProfessor: boolean;
+  comissaoProfessorPercentual?: number;
+  descricao?: string;
+}
+
 
 

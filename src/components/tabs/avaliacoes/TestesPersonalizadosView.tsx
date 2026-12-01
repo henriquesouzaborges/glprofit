@@ -29,6 +29,10 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface TestesPersonalizadosViewProps {
   student: Student;
@@ -290,7 +294,7 @@ export const TestesPersonalizadosView: React.FC<TestesPersonalizadosViewProps> =
 
   // Metadados da Sessão
   const [evaluationDate, setEvaluationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [evaluatorName, setEvaluatorName] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [evaluatorName, setEvaluatorName] = useState('Avaliador Responsável');
   const [selectedModalityFilter, setSelectedModalityFilter] = useState<string>('Todas');
 
   // Resultados dos Testes do Aluno (chaveados por testId)
@@ -318,26 +322,53 @@ export const TestesPersonalizadosView: React.FC<TestesPersonalizadosViewProps> =
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [generalObservations, setGeneralObservations] = useState('');
 
-  // Carrega registros salvos do aluno
+  // Carrega biblioteca de testes personalizada e sincroniza com Firestore
   useEffect(() => {
+    const unsubLib = subscribeAssessmentSubRecord<CustomTestDefinition[]>(
+      'custom_tests_library',
+      'company_global',
+      (payload) => {
+        if (Array.isArray(payload) && payload.length > 0) {
+          setTestsLibrary(payload);
+        }
+      },
+      {
+        companyId: student?.companyId || student?.empresaId,
+        localStorageKey: STORAGE_KEY_LIB
+      }
+    );
+    return () => unsubLib();
+  }, [student?.companyId, student?.empresaId]);
+
+  // Carrega registros salvos do aluno e sincroniza com Firestore
+  useEffect(() => {
+    const applyParsed = (parsed: any) => {
+      if (!parsed) return;
+      if (parsed.records) setStudentRecords(parsed.records);
+      if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
+      if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
+      if (parsed.generalObservations) setGeneralObservations(parsed.generalObservations);
+    };
+
     try {
       const savedRec = localStorage.getItem(STORAGE_KEY_RECORDS);
-      if (savedRec) {
-        const parsed = JSON.parse(savedRec);
-        if (parsed.records) setStudentRecords(parsed.records);
-        if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
-        if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
-        if (parsed.generalObservations) setGeneralObservations(parsed.generalObservations);
-      }
+      if (savedRec) applyParsed(JSON.parse(savedRec));
     } catch {}
-  }, [STORAGE_KEY_RECORDS]);
 
-  // Salva biblioteca no localStorage quando houver novos testes
+    const unsub = subscribeAssessmentSubRecord('testes_personalizados', student?.id || '', applyParsed, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY_RECORDS
+    });
+    return () => unsub();
+  }, [STORAGE_KEY_RECORDS, student?.id, student?.companyId, student?.empresaId]);
+
+  // Salva biblioteca no localStorage e Firestore quando houver novos testes
   const persistLibrary = (updatedLib: CustomTestDefinition[]) => {
     setTestsLibrary(updatedLib);
-    try {
-      localStorage.setItem(STORAGE_KEY_LIB, JSON.stringify(updatedLib));
-    } catch {}
+    void saveAssessmentSubRecord('custom_tests_library', 'company_global', updatedLib, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY_LIB
+    });
   };
 
   // Teste atualmente selecionado para aplicação
@@ -417,7 +448,7 @@ export const TestesPersonalizadosView: React.FC<TestesPersonalizadosViewProps> =
     }));
   };
 
-  // Salva toda a bateria no LocalStorage
+  // Salva toda a bateria no LocalStorage e Cloud Firestore
   const handleSaveAll = () => {
     const payload = {
       studentId: student.id,
@@ -430,7 +461,9 @@ export const TestesPersonalizadosView: React.FC<TestesPersonalizadosViewProps> =
     };
 
     try {
-      localStorage.setItem(STORAGE_KEY_RECORDS, JSON.stringify(payload));
+      void saveAssessmentSubRecord('testes_personalizados', student, payload, {
+        localStorageKey: STORAGE_KEY_RECORDS
+      });
       if (onSave) onSave(payload);
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 3000);

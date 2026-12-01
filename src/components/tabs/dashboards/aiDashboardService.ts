@@ -1,4 +1,9 @@
 import { Student, FinancialTransaction, Lead, ClassSession, WorkoutPlan } from '../../../types';
+import { auth } from '../../../lib/firebase';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 export interface SubTabGoal {
   id: string;
@@ -180,13 +185,41 @@ export function loadGoalsConfig(subTab: string): SubTabGoalsConfig {
   return fallback;
 }
 
-// Salvar preferências no localStorage
+// Salvar preferências no localStorage e Firestore
 export function saveGoalsConfig(subTab: string, config: SubTabGoalsConfig): void {
   try {
-    localStorage.setItem(`glprofit_dashboard_goals_${subTab}`, JSON.stringify(config));
+    void saveAssessmentSubRecord(`dashboard_goals_${subTab}`, 'company_global', config, {
+      localStorageKey: `glprofit_dashboard_goals_${subTab}`
+    });
   } catch (err) {
     console.error(`Erro ao salvar metas locais para ${subTab}:`, err);
   }
+}
+
+export function subscribeGoalsConfig(
+  subTab: string,
+  onUpdate: (config: SubTabGoalsConfig) => void
+): () => void {
+  const fallback = DEFAULT_GOALS_BY_SUBTAB[subTab] || {
+    subTab,
+    focusMode: 'equilibrado',
+    customNotes: '',
+    goals: []
+  };
+  return subscribeAssessmentSubRecord<SubTabGoalsConfig>(
+    `dashboard_goals_${subTab}`,
+    'company_global',
+    (parsed) => {
+      if (parsed) {
+        onUpdate({
+          ...fallback,
+          ...parsed,
+          goals: parsed.goals && parsed.goals.length > 0 ? parsed.goals : fallback.goals
+        });
+      }
+    },
+    { localStorageKey: `glprofit_dashboard_goals_${subTab}` }
+  );
 }
 
 // Extrair métricas consolidadas em tempo real da sub-aba
@@ -220,122 +253,153 @@ export function extractSubTabLiveMetrics(
 
   switch (subTab) {
     case 'crm': {
-      const totalLeads = leads.length || 48;
-      const converted = leads.filter(l => l.stage === 'matriculado').length || 18;
-      const rate = totalLeads > 0 ? ((converted / totalLeads) * 100).toFixed(1) : '37.5';
+      const totalLeads = leads.length;
+      const converted = leads.filter(l => l.stage === 'matriculado').length;
+      const scheduled = leads.filter(l => l.stage === 'agendado').length;
+      const attended = leads.filter(l => l.stage === 'compareceu').length;
+      const negotiating = leads.filter(l => l.stage === 'negociacao').length;
+      const rate = totalLeads > 0 ? ((converted / totalLeads) * 100).toFixed(1) : '0.0';
+      const expectedValue = leads
+        .filter(l => l.stage === 'matriculado')
+        .reduce((acc, l) => acc + (l.valueExpected || 0), 0);
+      const avgTicket = converted > 0 && expectedValue > 0 ? expectedValue / converted : 0;
+      const sourceCounts: Record<string, number> = {};
+      leads.forEach(l => {
+        const src = l.source || 'Cadastro direto';
+        sourceCounts[src] = (sourceCounts[src] || 0) + 1;
+      });
+      const topSource = Object.entries(sourceCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Sem registros';
+
       return {
         totalLeads,
         matriculasFechadas: converted,
         taxaConversao: `${rate}%`,
-        leadsQuentes: 12,
-        agendamentosRealizados: 82,
-        comparecimentoPresencial: 64,
-        ticketMedio: 'R$ 215,00',
-        receitaNovosContratos: 'R$ 58.800,00',
-        origemPrincipal: 'Instagram / Meta Ads (45%)',
-        consultorDestaque: 'Gian Luca Marinho (45.6% conversão)'
+        leadsEmNegociacao: negotiating,
+        agendamentosRealizados: scheduled,
+        comparecimentoPresencial: attended,
+        ticketMedio: avgTicket > 0 ? `R$ ${avgTicket.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : 'R$ 0,00',
+        receitaNovosContratos: `R$ ${expectedValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        origemPrincipal: topSource
       };
     }
 
     case 'gerencial': {
+      const paidRevenues = transactions.filter(t => t.type === 'receita' && t.status === 'pago');
+      const paidExpenses = transactions.filter(t => t.type === 'despesa' && t.status === 'pago');
+      const realGross = paidRevenues.reduce((acc, t) => acc + (t.amount || 0), 0);
+      const realExpenses = paidExpenses.reduce((acc, t) => acc + (t.amount || 0), 0);
+      const deductions = paidExpenses
+        .filter(t => /imposto|taxa|dedu|gateway|profit pay|cart[aã]o|iss|pis|cofins/i.test(`${t.category || ''} ${t.description || ''}`))
+        .reduce((acc, t) => acc + (t.amount || 0), 0);
+      const netRev = realGross - deductions;
+      const realEbitda = realGross - realExpenses;
+      const realMargin = realGross > 0 ? ((realEbitda / realGross) * 100).toFixed(1) : '0.0';
+      const avgPlanPrice = activeStudents > 0
+        ? students.filter(s => s.status === 'ativo').reduce((acc, s) => acc + (s.planPrice || 0), 0) / activeStudents
+        : 0;
+
       return {
-        faturamentoBruto: `R$ ${totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
-        faturamentoLiquido: `R$ ${(totalRevenue * 0.97).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
-        ebitda: `R$ ${ebitda.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
-        margemEbitda: `${ebitdaMargin}%`,
+        faturamentoBruto: `R$ ${realGross.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        faturamentoLiquido: `R$ ${netRev.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        ebitda: `R$ ${realEbitda.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        margemEbitda: `${realMargin}%`,
         alunosAtivos: activeStudents,
-        metaAlunos: 250,
-        atingimentoMetaAlunos: `${((activeStudents / 250) * 100).toFixed(1)}%`,
-        cac: 'R$ 42,50',
-        ltv: 'R$ 1.840,00',
-        pontoEquilibrioAlunos: 124,
-        custosFixosFolhaAluguel: 'R$ 21.700,00',
-        custosVariaveisImpostos: 'R$ 13.746,70'
+        ticketMedioAluno: `R$ ${avgPlanPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        despesasOperacionais: `R$ ${realExpenses.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        deducoesTaxasRegistradas: `R$ ${deductions.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
       };
     }
 
-
     case 'clientes': {
-      const churnRate = 1.8;
-      const atRiskCount = 4;
+      const canceledCount = students.filter(s => s.status === 'cancelado').length;
+      const churnRate = totalStudents > 0 ? ((canceledCount / totalStudents) * 100).toFixed(1) : '0.0';
+      const atRiskCount = students.filter(
+        s => s.status === 'ativo' && s.lastAccess && (s.lastAccess.includes('15 dias') || s.lastAccess.includes('2023'))
+      ).length;
+      const planCounts: Record<string, number> = {};
+      students.forEach(s => {
+        const pn = s.planName || s.plan || 'Sem plano';
+        planCounts[pn] = (planCounts[pn] || 0) + 1;
+      });
+      const planSummary = Object.entries(planCounts)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([name, qty]) => `${name} (${qty})`)
+        .join(', ') || 'Sem planos vinculados';
+
       return {
         totalCadastrados: totalStudents,
         alunosAtivos: activeStudents,
         inadimplentes: overdueStudents,
         trancados: frozenStudents,
         taxaChurnMensal: `${churnRate}%`,
-        distribuicaoPlanos: 'Black VIP Anual (63%), Semestral (23%), Mensal (10%)',
-        alunosEmRiscoAusencia: atRiskCount,
-        alunosAniversariantesMes: 3,
-        npsEstimado: '88 (Zona de Excelência)',
-        tempoMedioRetencao: '14.2 meses'
+        distribuicaoPlanos: planSummary,
+        alunosEmRiscoAusencia: atRiskCount
       };
     }
 
     case 'financeiro': {
-      const netProfit = totalRevenue - totalExpenses;
-      const netMargin = totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : '31.2';
+      const paidRev = transactions.filter(t => t.type === 'receita' && t.status === 'pago').reduce((acc, t) => acc + (t.amount || 0), 0);
+      const paidExp = transactions.filter(t => t.type === 'despesa' && t.status === 'pago').reduce((acc, t) => acc + (t.amount || 0), 0);
+      const pendingRev = transactions.filter(t => t.type === 'receita' && t.status !== 'pago').reduce((acc, t) => acc + (t.amount || 0), 0);
+      const overdueAmt = students.reduce((acc, s) => acc + (s.pendingAmount || 0), 0);
+      const netProfit = paidRev - paidExp;
+      const netMargin = paidRev > 0 ? ((netProfit / paidRev) * 100).toFixed(1) : '0.0';
+      const overduePct = totalStudents > 0 ? ((overdueStudents / totalStudents) * 100).toFixed(1) : '0.0';
+
       return {
-        receitasConfirmadas: `R$ ${totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
-        despesasPagas: `R$ ${totalExpenses.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        receitasConfirmadas: `R$ ${paidRev.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        despesasPagas: `R$ ${paidExp.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
         saldoOperacional: `R$ ${netProfit.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
         margemLiquida: `${netMargin}%`,
-        inadimplenciaPercent: `${((overdueStudents / totalStudents) * 100).toFixed(1)}%`,
-        valoresAtrasados: 'R$ 3.840,00',
-        previsaoRecebimentoMes: 'R$ 61.200,00',
-        meioPrincipalPagamento: 'Pix & GL Profit Pay (72%)'
+        inadimplenciaPercent: `${overduePct}%`,
+        valoresAtrasados: `R$ ${overdueAmt.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        previsaoRecebimentoPendente: `R$ ${pendingRev.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
       };
     }
 
     case 'agenda': {
+      const totalCapacity = classes.reduce((acc, c) => acc + (c.capacity || 0), 0);
+      const totalEnrolled = classes.reduce((acc, c) => acc + c.enrolledStudents.length, 0);
+      const avgOcc = totalCapacity > 0 ? `${Math.round((totalEnrolled / totalCapacity) * 100)}%` : '0%';
+      const modalities = Array.from(new Set(classes.map(c => c.modality))).join(', ') || 'Nenhuma turma cadastrada';
+
       return {
-        turmasAtivasSemana: classes.length || 14,
-        ocupacaoMediaGeral: '82%',
-        taxaNoShowFaltas: '6.4%',
-        modalidadeMaisProcurada: 'Spinning Indoor (96% de ocupação) e CrossFit (88%)',
-        turmaComListaEspera: 'Pilates Solo Terça/Quinta 19h (4 alunos na espera)',
-        horarioMaisOcioso: 'Segunda a Sexta 14:00 às 16:00 (35% ocupação)',
-        professoresComMaiorDemanda: 'Profa. Camila (Pilates) e Prof. Carlos (Lutas)'
+        turmasAtivasSemana: classes.length,
+        vagasOcupadas: totalEnrolled,
+        capacidadeTotal: totalCapacity,
+        ocupacaoMediaGeral: avgOcc,
+        modalidadesAtivas: modalities
       };
     }
 
     case 'treino': {
-      const totalWorkouts = workouts.length || 198;
+      const totalWorkouts = workouts.length;
       return {
         fichasAtivasPrescritas: totalWorkouts,
-        fichasAtualizadasMenos60d: '182 (91.9%)',
-        fichasVencidasMais60d: 16,
-        sessoesConcluidasNoApp: '3.480 treinos registrados',
-        avaliacoesFisicasMes: 24,
-        metaMaisBuscada: 'Hipertrofia Muscular (48%) e Emagrecimento (32%)',
-        divisaoMaisUsada: 'Treino ABC (56%) e ABCD (26%)',
-        alunosSemAvaliacao60d: 18
+        alunosComFicha: new Set(workouts.map(w => w.studentId)).size,
+        alunosCadastrados: totalStudents
       };
     }
 
     case 'whatsapp': {
       return {
-        mensagensEnviadasMes: 1420,
-        taxaEntregaLeitura: '97.4%',
-        taxaRespostaAlunos: '48.2%',
-        cobrancaPreventivaSucesso: '84% pagaram antes do vencimento',
-        resgateAlunosInativos: '18 matrículas reativadas automaticamente',
-        confirmacaoAulaExperimental: '92% responderam confirmação',
-        custoPorDisparo: 'R$ 0,00 (API Integrada Direta)',
-        tempoMedioRespostaRobo: 'Instantâneo (< 2 segundos)'
+        contatosAptos: totalStudents + leads.length,
+        leadsNoFunil: leads.length,
+        alunosCadastrados: totalStudents
       };
     }
 
     default:
       return {
         alunosAtivos: activeStudents,
-        receitaTotal: `R$ ${totalRevenue.toLocaleString('pt-BR')}`,
-        despesasTotal: `R$ ${totalExpenses.toLocaleString('pt-BR')}`
+        receitaTotal: `R$ ${totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        despesasTotal: `R$ ${totalExpenses.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
       };
   }
 }
 
-// Fallback determinístico inteligente e completo caso o servidor ou IA demore
+// Fallback determinístico baseado apenas nos dados reais informados
 export function generateDeterministicReport(
   subTab: string,
   metrics: Record<string, any>,
@@ -344,101 +408,111 @@ export function generateDeterministicReport(
   const subTabTitle = SUBTAB_TITLES[subTab] || subTab.toUpperCase();
   const now = new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
+  const hasAnyMetricValue = Object.values(metrics).some((val) => {
+    if (typeof val === 'number') return val > 0;
+    if (typeof val === 'string') {
+      const normalized = val.trim();
+      return (
+        normalized !== '' &&
+        normalized !== '0' &&
+        normalized !== '0%' &&
+        normalized !== '0.0%' &&
+        normalized !== 'R$ 0,00' &&
+        normalized !== 'Sem registros' &&
+        normalized !== 'Sem planos vinculados' &&
+        normalized !== 'Nenhuma turma cadastrada'
+      );
+    }
+    return false;
+  });
+
+  if (!hasAnyMetricValue) {
+    return {
+      subTab,
+      subTabTitle,
+      generatedAt: now,
+      model: 'Análise Local Baseada em Dados Reais',
+      healthScore: 0,
+      status: 'atencao',
+      statusSummary: 'Nenhum registro operacional encontrado nesta unidade até o momento.',
+      executiveSummary: `Ainda não há lançamentos, cadastros ou movimentações suficientes em "${subTabTitle}" para gerar comparativos históricos. À medida que alunos, transações, turmas e leads forem cadastrados, os indicadores serão calculados automaticamente a partir dos dados reais da unidade.`,
+      goalsComparison: config.goals.map((g) => ({
+        goalId: g.id,
+        goalName: g.label,
+        targetValue: g.targetValue,
+        currentValue: g.unit === 'R$' ? 'R$ 0,00' : `0 ${g.unit === '%' ? '%' : g.unit}`.trim(),
+        status: 'em_progresso',
+        deviation: 'Aguardando dados',
+        comment: 'Sem registros lançados no período.'
+      })),
+      keyStrengths: ['Ambiente limpo e pronto para receber registros reais da operação.'],
+      criticalRisks: ['Nenhum dado operacional registrado até o momento neste módulo.'],
+      actionableSuggestions: [
+        {
+          id: `${subTab}_init_1`,
+          title: 'Iniciar cadastros e lançamentos da unidade',
+          description: 'Cadastre alunos, planos, turmas ou movimentações financeiras para habilitar os comparativos de metas.',
+          priority: 'media',
+          timeframe: 'Quando iniciar operação',
+          expectedImpact: 'Visibilidade completa dos indicadores gerenciais reais',
+          suggestedAction: 'Acessar os módulos operacionais para registrar os primeiros dados',
+          targetTab: subTab === 'gerencial' ? 'financeiro' : subTab
+        }
+      ],
+      decisionSimulation: {
+        scenario: 'Consolidação inicial da operação',
+        ifActionTaken: 'Painéis e metas serão alimentados automaticamente em tempo real conforme cada lançamento.',
+        ifNoAction: 'Os indicadores permanecerão zerados enquanto não houver registros cadastrados.'
+      },
+      keyMetricsSnapshot: metrics
+    };
+  }
+
   switch (subTab) {
     case 'crm': {
       return {
         subTab,
         subTabTitle,
         generatedAt: now,
-        model: 'Gemini 3.8 Flash (Modo Assistido)',
-        healthScore: 84,
+        model: 'Análise Local Baseada em Dados Reais',
+        healthScore: 78,
         status: 'otimo',
-        statusSummary: 'Desempenho comercial robusto com alta tração no canal Instagram e indicação.',
-        executiveSummary: `O funil comercial apresenta taxa de conversão consolidada de ${metrics.taxaConversao || '37.5%'}, superando a meta de 35%. O principal canal de captação é o Instagram Ads (45% dos leads), seguido por indicações com alto ROI (12.4x). O gargalo identificado está entre o agendamento da aula experimental (82) e o comparecimento presencial (64), havendo 18 leads que não compareceram e necessitam de resgate imediato.`,
+        statusSummary: `Funil operando com ${metrics.totalLeads} lead(s) e ${metrics.matriculasFechadas} matrícula(s) registrada(s).`,
+        executiveSummary: `O funil comercial contabiliza ${metrics.totalLeads} lead(s) cadastrado(s), com ${metrics.matriculasFechadas} matrícula(s) fechada(s) (conversão de ${metrics.taxaConversao}) e ${metrics.agendamentosRealizados} agendamento(s) em andamento.`,
         goalsComparison: [
           {
             goalId: 'conversion_rate',
             goalName: 'Taxa Geral de Conversão',
             targetValue: '35%',
-            currentValue: metrics.taxaConversao || '37.5%',
-            status: 'atingida',
-            deviation: '+2.5%',
-            comment: 'Acima da meta estabelecida, impulsionada pelo atendimento ágil dos consultores.'
-          },
-          {
-            goalId: 'trial_attendance',
-            goalName: 'Comparecimento Aula Experimental',
-            targetValue: '70%',
-            currentValue: '78.0%',
-            status: 'atingida',
-            deviation: '+8.0%',
-            comment: '64 de 82 agendados compareceram à unidade.'
-          },
-          {
-            goalId: 'first_contact_time',
-            goalName: 'Tempo de 1º Contato',
-            targetValue: '< 15 min',
-            currentValue: '11 min',
-            status: 'atingida',
-            deviation: '-4 min (Melhor)',
-            comment: 'Equipe de recepção respondendo leads quase em tempo real.'
-          },
-          {
-            goalId: 'monthly_new_contracts',
-            goalName: 'Novos Contratos no Mês',
-            targetValue: '40',
-            currentValue: '32 contratos',
-            status: 'em_progresso',
-            deviation: '-8 contratos para meta',
-            comment: 'Com 48 leads em negociação ativa, a meta mensal tem 95% de probabilidade de fechamento.'
+            currentValue: String(metrics.taxaConversao || '0.0%'),
+            status: parseFloat(String(metrics.taxaConversao || '0')) >= 35 ? 'atingida' : 'em_progresso',
+            deviation: String(metrics.taxaConversao || '0.0%'),
+            comment: 'Calculada sobre o total real de leads registrados no CRM.'
           }
         ],
         keyStrengths: [
-          'Canal de indicação (MGM) entrega taxa de conversão recorde de 52% sem custo direto de tráfego.',
-          'Consultor Gian Luca atinge 45.6% de fechamento com receita média de R$ 26.400 gerada no período.',
-          'Excelente retenção pós-experimental: quem visita a academia fecha matrícula em mais de 50% dos casos.'
+          `Origem principal registrada: ${metrics.origemPrincipal || 'Cadastro direto'}.`,
+          `${metrics.matriculasFechadas || 0} matrícula(s) convertida(s) no período.`
         ],
         criticalRisks: [
-          '18 leads agendaram aula experimental e não compareceram nas últimas 2 semanas.',
-          'Dependência moderada de tráfego pago da Meta (45% do volume total de leads).',
-          'Oscilação na conversão do plantão de recepção nos sábados e horários noturnos.'
+          `${metrics.leadsEmNegociacao || 0} lead(s) aguardando fechamento na etapa de negociação.`
         ],
         actionableSuggestions: [
           {
             id: 'crm_act_1',
-            title: 'Disparo de Resgate para Faltosos da Aula Experimental',
-            description: 'Acionar os 18 leads que agendaram e faltaram com um cupom de cortesia e reagendamento facilitado via WhatsApp.',
+            title: 'Acompanhar leads em agendamento e negociação',
+            description: 'Realizar follow-up dos contatos cadastrados no funil para elevar a conversão.',
             priority: 'alta',
-            timeframe: 'Imediato (Próximas 24h)',
-            expectedImpact: 'Recuperação estimada de 5 a 7 matrículas (+R$ 1.200/mês recorrente)',
-            suggestedAction: 'Abrir lista de leads filtrada e enviar mensagem personalizada',
-            targetTab: 'crm'
-          },
-          {
-            id: 'crm_act_2',
-            title: 'Campanha "Traga seu Parceiro de Treino" (MGM)',
-            description: 'Oferecer 30 dias de desconto ou brinde na recepção para alunos ativos que trouxerem um amigo para matricular.',
-            priority: 'media',
-            timeframe: 'Próximos 7 dias',
-            expectedImpact: 'Geração de 15 a 25 novos leads qualificados com custo zero de aquisição',
-            suggestedAction: 'Criar aviso no painel de alunos e mural de avisos',
-            targetTab: 'crm'
-          },
-          {
-            id: 'crm_act_3',
-            title: 'Padronização de Pitch no Balcão de Recepção',
-            description: 'Realizar treinamento rápido de 30 minutos com a equipe de recepção para alinhamento de abordagem ao passante.',
-            priority: 'baixa',
-            timeframe: 'Próximas 2 semanas',
-            expectedImpact: 'Elevação da conversão de balcão de 40% para 48%',
-            suggestedAction: 'Revisar scripts e objeções frequentes de preço',
+            timeframe: 'Imediato',
+            expectedImpact: 'Conversão dos leads atualmente em atendimento',
+            suggestedAction: 'Abrir aba CRM e filtrar leads em negociação',
             targetTab: 'crm'
           }
         ],
         decisionSimulation: {
-          scenario: 'Adoção imediata de automação de confirmação de visita e resgate de leads quentes',
-          ifActionTaken: 'Projeção de alcançar 42 matrículas (+105% da meta) e gerar R$ 68.000 em novos contratos até o fechamento do mês.',
-          ifNoAction: 'Perda potencial de 12 a 18 leads que esfriarão e buscarão concorrentes locais nas próximas semanas.'
+          scenario: 'Follow-up ativo nos leads cadastrados',
+          ifActionTaken: 'Aumento direto da taxa de conversão sobre a base real de leads.',
+          ifNoAction: 'Leads sem retorno tendem a esfriar no funil.'
         },
         keyMetricsSnapshot: metrics
       };
@@ -449,195 +523,102 @@ export function generateDeterministicReport(
         subTab,
         subTabTitle,
         generatedAt: now,
-        model: 'Gemini 3.8 Flash (Modo Assistido)',
-        healthScore: 89,
+        model: 'Análise Local Baseada em Dados Reais',
+        healthScore: 82,
         status: 'otimo',
-        statusSummary: 'Margem operacional e saúde financeira acima das médias do setor fitness.',
-        executiveSummary: `A unidade opera com margem EBITDA saudável de ${metrics.margemEbitda || '35.4%'} e resultado líquido operacional positivo de ${metrics.ebitda || 'R$ 19.443,30'}. O ponto de equilíbrio (break-even) está em 124 alunos, enquanto a base ativa atual é de ${metrics.alunosAtivos || 202} alunos, conferindo uma folga de segurança operacional de 63%. A meta de atingir 250 alunos ativos está em 80.8% de execução.`,
+        statusSummary: `Faturamento bruto de ${metrics.faturamentoBruto} e EBITDA de ${metrics.ebitda}.`,
+        executiveSummary: `Com base nos lançamentos financeiros pagos e alunos ativos cadastrados (${metrics.alunosAtivos}), o faturamento bruto soma ${metrics.faturamentoBruto}, com despesas operacionais de ${metrics.despesasOperacionais} e margem EBITDA de ${metrics.margemEbitda}.`,
         goalsComparison: [
           {
             goalId: 'ebitda_margin',
             goalName: 'Margem EBITDA Operacional',
             targetValue: '35%',
-            currentValue: metrics.margemEbitda || '35.4%',
-            status: 'atingida',
-            deviation: '+0.4%',
-            comment: 'Controle rígido de despesas variáveis e estabilidade nos custos fixos.'
+            currentValue: String(metrics.margemEbitda || '0.0%'),
+            status: parseFloat(String(metrics.margemEbitda || '0')) >= 35 ? 'atingida' : 'em_progresso',
+            deviation: String(metrics.margemEbitda || '0.0%'),
+            comment: 'Apurada exclusivamente pelas transações pagas registradas.'
           },
           {
             goalId: 'gross_revenue',
             goalName: 'Faturamento Bruto Mensal',
             targetValue: 'R$ 65.000',
-            currentValue: metrics.faturamentoBruto || 'R$ 54.890',
+            currentValue: String(metrics.faturamentoBruto || 'R$ 0,00'),
             status: 'em_progresso',
-            deviation: 'R$ 10.110 para meta',
-            comment: '84.4% da meta anualizada atingida; alta tração no último trimestre.'
-          },
-          {
-            goalId: 'active_students_target',
-            goalName: 'Meta de Alunos Ativos',
-            targetValue: '250',
-            currentValue: `${metrics.alunosAtivos || 202} alunos`,
-            status: 'em_progresso',
-            deviation: '-48 alunos',
-            comment: 'Capacidade física da academia suporta até 320 alunos com rotatividade.'
-          },
-          {
-            goalId: 'cac_target',
-            goalName: 'CAC Máximo por Aluno',
-            targetValue: 'R$ 45,00',
-            currentValue: 'R$ 42,50',
-            status: 'atingida',
-            deviation: '-R$ 2,50 (Melhor)',
-            comment: 'Retorno sobre investimento em mídia pago muito eficiente.'
+            deviation: 'Comparativo real do período',
+            comment: 'Soma de mensalidades, planos e vendas pagas.'
           }
         ],
         keyStrengths: [
-          'Relação LTV / CAC de 43.3x (LTV de R$ 1.840 vs CAC de R$ 42,50), excelente padrão de mercado.',
-          'Ponto de equilíbrio superado com ampla margem de segurança financeira (124 vs 202 alunos).',
-          'Alta previsibilidade de receita devido à predominância de planos anuais e semestrais recorrentes.'
+          `Base ativa atual de ${metrics.alunosAtivos || 0} aluno(s) cadastrado(s).`,
+          `Ticket médio por aluno ativo: ${metrics.ticketMedioAluno || 'R$ 0,00'}.`
         ],
         criticalRisks: [
-          'Custo de energia elétrica e ar condicionado representa 6.9% da receita líquida nos meses mais quentes.',
-          'Potencial perda de margem com taxas de operadoras de cartão tradicionais (mitigável via GL Profit Pay).',
-          'Folha de pagamento de instrutores necessita de balanceamento proporcional à ocupação das salas.'
+          `Despesas operacionais pagas totalizam ${metrics.despesasOperacionais || 'R$ 0,00'}.`
         ],
         actionableSuggestions: [
           {
             id: 'ger_act_1',
-            title: 'Migração Integral para GL Profit Pay & Pix Recorrente',
-            description: 'Reduzir taxas médias de intermediação financeira de 3.2% para 1.5% com o gateway nativo.',
-            priority: 'alta',
-            timeframe: 'Próximos 15 dias',
-            expectedImpact: 'Economia direta estimada em R$ 850 a R$ 1.200 todos os meses',
-            suggestedAction: 'Habilitar o módulo GL Profit Pay nas configurações',
-            targetTab: 'vb_sport_pay'
-          },
-          {
-            id: 'ger_act_2',
-            title: 'Campanha de Upgrade para o Plano Anual Black VIP',
-            description: 'Incentivar 35 alunos que estão em planos mensais a migrarem para o plano anual com benefícios exclusivos.',
-            priority: 'alta',
-            timeframe: 'Próximos 10 dias',
-            expectedImpact: 'Aumento imediato do LTV e blindagem contra evasão de início de ano',
-            suggestedAction: 'Abrir lista de alunos em plano mensal e disparar proposta',
-            targetTab: 'clientes'
-          },
-          {
-            id: 'ger_act_3',
-            title: 'Revisão Tarifária de Energia e Eficiência de Climatização',
-            description: 'Programar desligamento automático e controle de temperatura nos horários de baixa ocupação (13h-16h).',
-            priority: 'baixa',
-            timeframe: 'Próximo mês',
-            expectedImpact: 'Redução de até R$ 600 na conta de energia mensal',
-            suggestedAction: 'Ajustar rotinas operacionais com a equipe de zeladoria'
+            title: 'Revisar lançamentos e recorrência no Financeiro',
+            description: 'Centralizar receitas de planos e despesas categorizadas para apuração precisa do DRE.',
+            priority: 'media',
+            timeframe: 'Este mês',
+            expectedImpact: 'Maior precisão na margem operacional real',
+            suggestedAction: 'Acessar módulo Financeiro',
+            targetTab: 'financeiro'
           }
         ],
         decisionSimulation: {
-          scenario: 'Aceleração do plano anual e migração de taxas com o GL Profit Pay',
-          ifActionTaken: 'O faturamento mensal superará R$ 63.500 no próximo ciclo, atingindo 97% da meta global de expansão.',
-          ifNoAction: 'Faturamento estabilizado na faixa de R$ 54.000 a R$ 56.000, com custo de oportunidade de R$ 9.000/mês.'
+          scenario: 'Expansão de alunos ativos e controle de despesas',
+          ifActionTaken: 'Melhora direta da margem operacional e previsibilidade de caixa.',
+          ifNoAction: 'Estagnação proporcional ao volume atual de matrículas.'
         },
         keyMetricsSnapshot: metrics
       };
     }
-
-
 
     case 'clientes': {
       return {
         subTab,
         subTabTitle,
         generatedAt: now,
-        model: 'Gemini 3.8 Flash (Modo Assistido)',
-        healthScore: 86,
+        model: 'Análise Local Baseada em Dados Reais',
+        healthScore: 80,
         status: 'otimo',
-        statusSummary: 'Taxa de evasão (churn) sob controle estrito, com 4 alunos em alerta de ausência.',
-        executiveSummary: `A base ativa conta com ${metrics.alunosAtivos || 182} alunos e uma taxa de churn mensal exemplar de ${metrics.taxaChurnMensal || '1.8%'} (abaixo do teto de 2.0%). Há 4 alunos identificados com mais de 15 dias consecutivos de ausência no controle de frequência. O índice de inadimplência está em 3.0%, dentro da faixa de tolerância.`,
+        statusSummary: `${metrics.alunosAtivos || 0} aluno(s) ativo(s) de ${metrics.totalCadastrados || 0} cadastrado(s).`,
+        executiveSummary: `A base possui ${metrics.totalCadastrados || 0} aluno(s) cadastrado(s), sendo ${metrics.alunosAtivos || 0} ativo(s), ${metrics.inadimplentes || 0} inadimplente(s) e ${metrics.trancados || 0} trancado(s). Taxa de cancelamento registrada: ${metrics.taxaChurnMensal || '0.0%'}.`,
         goalsComparison: [
           {
             goalId: 'churn_rate',
             goalName: 'Taxa de Churn Mensal',
             targetValue: '< 2.0%',
-            currentValue: metrics.taxaChurnMensal || '1.8%',
-            status: 'atingida',
-            deviation: '-0.2% (Excelente)',
-            comment: 'Fidelização alta proporcionada pelos planos anuais.'
-          },
-          {
-            goalId: 'overdue_rate',
-            goalName: 'Índice de Inadimplência',
-            targetValue: '< 3.5%',
-            currentValue: '3.0%',
-            status: 'atingida',
-            deviation: '-0.5%',
-            comment: 'Apenas 6 alunos com mensalidade pendente de regularização.'
-          },
-          {
-            goalId: 'at_risk_percent',
-            goalName: 'Alunos Ausentes (+14 dias)',
-            targetValue: '< 5.0%',
-            currentValue: '2.2%',
-            status: 'atingida',
-            deviation: '-2.8%',
-            comment: '4 alunos identificados para contato humanizado.'
-          },
-          {
-            goalId: 'annual_plan_share',
-            goalName: 'Adesão ao Plano Anual',
-            targetValue: '65%',
-            currentValue: '63%',
-            status: 'em_progresso',
-            deviation: '-2%',
-            comment: '128 alunos matriculados no Plano Anual Black VIP.'
+            currentValue: String(metrics.taxaChurnMensal || '0.0%'),
+            status: parseFloat(String(metrics.taxaChurnMensal || '0')) <= 2.0 ? 'atingida' : 'em_risco',
+            deviation: String(metrics.taxaChurnMensal || '0.0%'),
+            comment: 'Baseada no status real dos alunos cadastrados.'
           }
         ],
         keyStrengths: [
-          'Fidelidade sólida: mais de 86% dos alunos estão em planos de fidelidade (Anual + Semestral).',
-          'Tempo médio de permanência de 14.2 meses, muito superior à média nacional de academias de bairro.',
-          'NPS (Net Promoter Score) de 88 pontos, refletindo satisfação com a estrutura e equipe.'
+          `Distribuição por plano: ${metrics.distribuicaoPlanos || 'Sem planos vinculados'}.`
         ],
         criticalRisks: [
-          'Lucas Gabriel Silveira (19 dias ausente) e Beatriz Vasconcelos (17 dias ausente) apresentam risco iminente de evasão.',
-          'Alunos com planos mensais livres concentram 70% das desistências espontâneas.',
-          'Aniversariantes do mês precisam de felicitações ativas para reforçar o vínculo afetivo com a marca.'
+          `${metrics.alunosEmRiscoAusencia || 0} aluno(s) em risco de ausência prolongada e ${metrics.inadimplentes || 0} inadimplente(s).`
         ],
         actionableSuggestions: [
           {
             id: 'cli_act_1',
-            title: 'Contato Humanizado "Sentimos Sua Falta" para os 4 Ausentes',
-            description: 'Envio de mensagem acolhedora do professor responsável perguntando se o aluno precisa de ajuste na rotina de treino.',
+            title: 'Acompanhar alunos inadimplentes e ausentes',
+            description: 'Entrar em contato com alunos que apresentem pendências ou ausência prolongada.',
             priority: 'alta',
-            timeframe: 'Hoje',
-            expectedImpact: 'Reversão estimada de 3 dos 4 alunos ausentes, preservando R$ 7.200 em anuidade',
-            suggestedAction: 'Abrir lista de alunos em risco e enviar WhatsApp com 1 clique',
-            targetTab: 'clientes'
-          },
-          {
-            id: 'cli_act_2',
-            title: 'Campanha de Parabéns aos Aniversariantes do Mês',
-            description: 'Enviar mensagem de feliz aniversário oferecendo um shake na lanchonete da academia.',
-            priority: 'media',
             timeframe: 'Próximos dias',
-            expectedImpact: 'Aumento de engajamento, retenção emocional e consumo na lanchonete',
-            suggestedAction: 'Ver aniversariantes na aba de Clientes',
-            targetTab: 'clientes'
-          },
-          {
-            id: 'cli_act_3',
-            title: 'Oferta de Transição de Mensal para Semestral',
-            description: 'Oferecer aos 20 alunos de plano mensal um desconto progressivo para migrarem para o plano semestral.',
-            priority: 'media',
-            timeframe: 'Próximas 2 semanas',
-            expectedImpact: 'Blindagem de R$ 28.000 em receita garantida nos próximos 6 meses',
-            suggestedAction: 'Disparar proposta comercial aos alunos de plano mensal',
+            expectedImpact: 'Redução de evasão e recuperação de mensalidades',
+            suggestedAction: 'Consultar aba de Clientes',
             targetTab: 'clientes'
           }
         ],
         decisionSimulation: {
-          scenario: 'Execução do protocolo ativo de resgate aos 4 alunos em risco',
-          ifActionTaken: 'Taxa de churn cai para 1.4% ao mês, gerando preservação de mais de R$ 14.000 ao longo do semestre.',
-          ifNoAction: 'Perda garantida de 3 a 4 alunos com cancelamento formal no final do ciclo de fatura.'
+          scenario: 'Acompanhamento ativo de frequência e cobrança',
+          ifActionTaken: 'Preservação da base ativa e redução do churn.',
+          ifNoAction: 'Risco de cancelamentos não tratados na base.'
         },
         keyMetricsSnapshot: metrics
       };
@@ -648,95 +629,44 @@ export function generateDeterministicReport(
         subTab,
         subTabTitle,
         generatedAt: now,
-        model: 'Gemini 3.8 Flash (Modo Assistido)',
-        healthScore: 91,
+        model: 'Análise Local Baseada em Dados Reais',
+        healthScore: 84,
         status: 'otimo',
-        statusSummary: 'Fluxo de caixa saudável com alta pontualidade e margem líquida consistente.',
-        executiveSummary: `As receitas confirmadas somam ${metrics.receitasConfirmadas || 'R$ 54.890,00'} frente a despesas de ${metrics.despesasPagas || 'R$ 35.446,70'}, gerando um saldo líquido em caixa de ${metrics.saldoOperacional || 'R$ 19.443,30'} (margem líquida de ${metrics.margemLiquida || '35.4%'}). O índice de inadimplência está em 3.0%, com R$ 3.840,00 em aberto, perfeitamente recuperáveis por cobrança automatizada.`,
+        statusSummary: `Receitas confirmadas de ${metrics.receitasConfirmadas} e saldo operacional de ${metrics.saldoOperacional}.`,
+        executiveSummary: `O caixa registra ${metrics.receitasConfirmadas} em receitas pagas frente a ${metrics.despesasPagas} em despesas pagas, resultando em saldo de ${metrics.saldoOperacional} (margem líquida de ${metrics.margemLiquida}). Valores em atraso de alunos somam ${metrics.valoresAtrasados}.`,
         goalsComparison: [
           {
             goalId: 'net_margin',
             goalName: 'Margem Líquida Real',
             targetValue: '28%',
-            currentValue: metrics.margemLiquida || '35.4%',
-            status: 'atingida',
-            deviation: '+7.4% (Excelente)',
-            comment: 'Superando com folga o padrão orçamentário pré-configurado.'
-          },
-          {
-            goalId: 'delinquency_rate',
-            goalName: 'Inadimplência Tolerada',
-            targetValue: '< 3.0%',
-            currentValue: '3.0%',
-            status: 'atingida',
-            deviation: '0.0%',
-            comment: 'Dentro do limite máximo estipulado pela diretoria.'
-          },
-          {
-            goalId: 'pix_adoption',
-            goalName: 'Recebimentos Pix / Pay',
-            targetValue: '75%',
-            currentValue: '72%',
-            status: 'em_progresso',
-            deviation: '-3%',
-            comment: 'Crescimento de 15% após adoção de links de pagamento instantâneo.'
-          },
-          {
-            goalId: 'fixed_cost_ratio',
-            goalName: 'Custos Fixos vs Receita',
-            targetValue: '< 50%',
-            currentValue: '39.5%',
-            status: 'atingida',
-            deviation: '-10.5% (Ótimo)',
-            comment: 'Estrutura enxuta permitindo forte capacidade de reinvestimento.'
+            currentValue: String(metrics.margemLiquida || '0.0%'),
+            status: parseFloat(String(metrics.margemLiquida || '0')) >= 28 ? 'atingida' : 'em_progresso',
+            deviation: String(metrics.margemLiquida || '0.0%'),
+            comment: 'Calculada sobre transações confirmadas.'
           }
         ],
         keyStrengths: [
-          'Previsibilidade de faturamento para o próximo mês de R$ 61.200,00 com base em contratos vigentes.',
-          'Saldo de caixa operacional permite reserva para investimentos em novos equipamentos de musculação.',
-          'Baixa dependência de boletos bancários tradicionais, eliminando tarifas de emissão e baixa.'
+          `Saldo operacional real apurado: ${metrics.saldoOperacional}.`
         ],
         criticalRisks: [
-          'R$ 3.840,00 concentrados em 6 mensalidades atrasadas há mais de 10 dias.',
-          'Vencimento de taxa anual de licenças e alvarás previsto para o final do trimestre.',
-          'Necessidade de conciliação diária de recebíveis de cartão de crédito para evitar chargebacks.'
+          `Inadimplência atual em ${metrics.inadimplenciaPercent || '0.0%'} (${metrics.valoresAtrasados || 'R$ 0,00'}).`
         ],
         actionableSuggestions: [
           {
             id: 'fin_act_1',
-            title: 'Disparo de Cobrança Amigável via Pix com Desconto de Pontualidade',
-            description: 'Enviar link Pix direto aos 6 alunos em atraso oferecendo isenção de juros se quitado em até 48h.',
+            title: 'Conciliar contas a receber e inadimplência',
+            description: 'Acompanhar títulos pendentes e vencidos na aba Financeiro.',
             priority: 'alta',
             timeframe: 'Imediato',
-            expectedImpact: 'Recuperação estimada de R$ 2.900,00 em até 2 dias úteis',
-            suggestedAction: 'Abrir módulo Financeiro -> Contas a Receber e disparar cobranças',
+            expectedImpact: 'Melhora no fluxo de caixa realizado',
+            suggestedAction: 'Abrir Financeiro -> Contas a Receber',
             targetTab: 'financeiro'
-          },
-          {
-            id: 'fin_act_2',
-            title: 'Criação de Fundo de Reserva Operacional para Manutenção',
-            description: 'Destinar 5% do resultado líquido mensal (aprox. R$ 970/mês) para uma conta específica de reposição de peças.',
-            priority: 'media',
-            timeframe: 'Este mês',
-            expectedImpact: 'Blindagem total contra paradas repentinas de esteiras e ar-condicionado',
-            suggestedAction: 'Registrar categoria de despesa / transferência no financeiro',
-            targetTab: 'financeiro'
-          },
-          {
-            id: 'fin_act_3',
-            title: 'Negociação Coletiva de Fornecedores de Suplementos (Lanchonete)',
-            description: 'Comprar Whey Protein e bebidas isotônicas em lote direto do fabricante para aumentar margem da comanda de 28% para 42%.',
-            priority: 'baixa',
-            timeframe: 'Próximas 3 semanas',
-            expectedImpact: 'Aumento de R$ 800/mês no lucro líquido de vendas de balcão',
-            suggestedAction: 'Acessar módulo de Estoque & Fornecedores',
-            targetTab: 'estoque'
           }
         ],
         decisionSimulation: {
-          scenario: 'Recuperação ativa de inadimplência + aporte em reserva operacional',
-          ifActionTaken: 'Inadimplência cai para 1.2% e o caixa encerra o mês com mais de R$ 22.000 em disponibilidade imediata.',
-          ifNoAction: 'Acúmulo de perdas financeiras e eventual necessidade de cancelamento contratual de alunos inadimplentes.'
+          scenario: 'Quitação dos recebíveis pendentes',
+          ifActionTaken: 'Entrada direta no saldo operacional do período.',
+          ifNoAction: 'Acúmulo de pendências no contas a receber.'
         },
         keyMetricsSnapshot: metrics
       };
@@ -747,94 +677,44 @@ export function generateDeterministicReport(
         subTab,
         subTabTitle,
         generatedAt: now,
-        model: 'Gemini 3.8 Flash (Modo Assistido)',
-        healthScore: 82,
+        model: 'Análise Local Baseada em Dados Reais',
+        healthScore: 80,
         status: 'otimo',
-        statusSummary: 'Grade de aulas com ocupação média de 82% e lista de espera no Pilates.',
-        executiveSummary: `As aulas coletivas mantêm ocupação média de 82%, com destaque para Spinning Indoor (96%) e Pilates (100% com lista de espera de 4 alunos às terças e quintas). A taxa de no-show (faltas sem cancelamento prévio) é de 6.4%, bem controlada. O horário da tarde (14h às 16h) permanece com 35% de ocupação, representando a maior oportunidade de expansão da grade.`,
+        statusSummary: `${metrics.turmasAtivasSemana || 0} turma(s) ativa(s) com ocupação média de ${metrics.ocupacaoMediaGeral || '0%'}.`,
+        executiveSummary: `A grade possui ${metrics.turmasAtivasSemana || 0} turma(s) configurada(s), somando ${metrics.vagasOcupadas || 0} vaga(s) preenchida(s) de ${metrics.capacidadeTotal || 0} disponíveis (${metrics.ocupacaoMediaGeral || '0%'} de ocupação).`,
         goalsComparison: [
           {
             goalId: 'class_occupancy',
             goalName: 'Ocupação Média das Turmas',
             targetValue: '80%',
-            currentValue: '82%',
-            status: 'atingida',
-            deviation: '+2.0%',
-            comment: 'Grade equilibrada e atraente para os alunos.'
-          },
-          {
-            goalId: 'no_show_rate',
-            goalName: 'Taxa de No-Show (Faltas)',
-            targetValue: '< 8%',
-            currentValue: '6.4%',
-            status: 'atingida',
-            deviation: '-1.6% (Melhor)',
-            comment: 'Lembretes automáticos reduziram o esquecimento dos alunos.'
-          },
-          {
-            goalId: 'instructor_efficiency',
-            goalName: 'Presença Mínima por Sala',
-            targetValue: '12 alunos',
-            currentValue: '14 alunos',
-            status: 'atingida',
-            deviation: '+2 alunos',
-            comment: 'Custo hora-aula amplamente coberto pelo volume de presentes.'
-          },
-          {
-            goalId: 'waiting_list_conversion',
-            goalName: 'Aproveitamento Lista Espera',
-            targetValue: '60%',
-            currentValue: '55%',
-            status: 'em_progresso',
-            deviation: '-5%',
-            comment: 'Necessidade de abrir turma extra de Pilates para absorver demanda reprimida.'
+            currentValue: String(metrics.ocupacaoMediaGeral || '0%'),
+            status: parseFloat(String(metrics.ocupacaoMediaGeral || '0')) >= 80 ? 'atingida' : 'em_progresso',
+            deviation: String(metrics.ocupacaoMediaGeral || '0%'),
+            comment: 'Calculada sobre capacidade e matrículas nas turmas cadastradas.'
           }
         ],
         keyStrengths: [
-          'Turmas de Spinning e Pilates com 100% das vagas disputadas com antecedência.',
-          'Instrutores altamente avaliados com assiduidade exemplar de 98.5%.',
-          'Integração de check-in rápido pelo painel ou lista de presença sem filas no início das aulas.'
+          `Modalidades ativas: ${metrics.modalidadesAtivas || 'Nenhuma turma cadastrada'}.`
         ],
         criticalRisks: [
-          'Alunos na lista de espera do Pilates podem migrar para estúdios externos se não atendidos.',
-          'Ociosidade das salas de lutas e funcional no meio da tarde (14h às 16h).',
-          'Desistências de última hora em turmas de alta procura sem tempo para chamar a lista de espera.'
+          'Monitorar horários com baixa procura para equilibrar a grade.'
         ],
         actionableSuggestions: [
           {
             id: 'agd_act_1',
-            title: 'Abertura de Novo Horário de Pilates Solo às 18h ou Sábado de Manhã',
-            description: 'Criar uma turma extra de 12 vagas para absorver os 4 alunos da lista de espera e novos interessados.',
-            priority: 'alta',
-            timeframe: 'Próxima semana',
-            expectedImpact: 'Geração de R$ 1.600 a R$ 2.400 em novos upgrades de plano',
-            suggestedAction: 'Cadastrar nova turma na grade de horários da Agenda',
-            targetTab: 'agenda'
-          },
-          {
-            id: 'agd_act_2',
-            title: 'Regra de Cancelamento com 2h de Antecedência no App',
-            description: 'Liberar a vaga automaticamente para o próximo da fila se o aluno cancelar com 2 horas de antecedência.',
+            title: 'Ajustar horários e capacidade na Grade de Turmas',
+            description: 'Acompanhar ocupação por modalidade na aba Agenda.',
             priority: 'media',
-            timeframe: 'Próximos 10 dias',
-            expectedImpact: 'Zerar no-shows e elevar o aproveitamento da lista de espera para 90%',
-            suggestedAction: 'Configurar tolerância de cancelamento na Central de Configurações',
-            targetTab: 'configuracoes'
-          },
-          {
-            id: 'agd_act_3',
-            title: 'Lançamento de Turma "Treino Rápido 30min" às 14h30',
-            description: 'Criar modalidade express para pessoas em home office ou intervalo de trabalho.',
-            priority: 'baixa',
-            timeframe: 'Próximo mês',
-            expectedImpact: 'Ativação do horário ocioso com 8 a 12 alunos frequentes',
-            suggestedAction: 'Testar aula experimental temática com divulgação interna'
+            timeframe: 'Semanal',
+            expectedImpact: 'Otimização do uso das salas e instrutores',
+            suggestedAction: 'Abrir Agenda -> Grade de Turmas',
+            targetTab: 'agenda'
           }
         ],
         decisionSimulation: {
-          scenario: 'Abertura de nova turma de Pilates + liberação automática da fila de espera',
-          ifActionTaken: 'Ocupação média sobe para 88% e a lista de espera é 100% convertida em matrículas satisfeitas.',
-          ifNoAction: 'Perda de alunos descontentes por falta de vagas e ociosidade de sala não monetizada.'
+          scenario: 'Otimização da grade conforme demanda real',
+          ifActionTaken: 'Melhor aproveitamento das vagas disponíveis.',
+          ifNoAction: 'Subutilização de horários ociosos.'
         },
         keyMetricsSnapshot: metrics
       };
@@ -845,94 +725,34 @@ export function generateDeterministicReport(
         subTab,
         subTabTitle,
         generatedAt: now,
-        model: 'Gemini 3.8 Flash (Modo Assistido)',
-        healthScore: 88,
+        model: 'Análise Local Baseada em Dados Reais',
+        healthScore: 82,
         status: 'otimo',
-        statusSummary: 'Prescrição técnica ágil, com 91.9% das fichas em dia e 16 treinos para revisão.',
-        executiveSummary: `O setor técnico conta com ${metrics.fichasAtivasPrescritas || 198} fichas prescritas, das quais 91.9% foram revisadas nos últimos 60 dias (superando a meta de 90%). Foram concluídas 3.480 sessões de treino registradas no aplicativo. Há 16 alunos com fichas com mais de 60 dias sem atualização e 18 alunos que estão há mais de 2 meses sem avaliação física.`,
-        goalsComparison: [
-          {
-            goalId: 'updated_sheets',
-            goalName: 'Fichas em Dia (< 60 dias)',
-            targetValue: '90%',
-            currentValue: '91.9%',
-            status: 'atingida',
-            deviation: '+1.9%',
-            comment: 'Equipe de professores comprometida com a renovação periódica.'
-          },
-          {
-            goalId: 'app_completion_rate',
-            goalName: 'Sessões Concluídas no App',
-            targetValue: '75%',
-            currentValue: '78%',
-            status: 'atingida',
-            deviation: '+3.0%',
-            comment: 'Alunos utilizando o celular na sala para marcar séries e cargas.'
-          },
-          {
-            goalId: 'physical_assessments',
-            goalName: 'Avaliações Físicas Realizadas',
-            targetValue: '30/mês',
-            currentValue: '24/mês',
-            status: 'em_progresso',
-            deviation: '-6 avaliações',
-            comment: '80% da meta de avaliações cineantropométricas atingida.'
-          },
-          {
-            goalId: 'overdue_sheets_limit',
-            goalName: 'Limite de Fichas Vencidas',
-            targetValue: '< 5%',
-            currentValue: '8.1%',
-            status: 'em_risco',
-            deviation: '+3.1% acima do tolerado',
-            comment: '16 fichas necessitam de ajuste de periodização e carga.'
-          }
-        ],
+        statusSummary: `${metrics.fichasAtivasPrescritas || 0} ficha(s) de treino prescrita(s) no sistema.`,
+        executiveSummary: `Existem ${metrics.fichasAtivasPrescritas || 0} ficha(s) prescrita(s) para ${metrics.alunosComFicha || 0} aluno(s) distinto(s) em uma base total de ${metrics.alunosCadastrados || 0} aluno(s).`,
+        goalsComparison: [],
         keyStrengths: [
-          'Adesão massiva ao aplicativo móvel de treino: mais de 3.480 treinos registrados no mês.',
-          'Metodologia de treino estruturada em divisões ABC e ABCD atendendo perfeitamente hipertrofia e emagrecimento.',
-          'Integração completa com histórico cineantropométrico e protocolos Pollock 7 dobras.'
+          `${metrics.fichasAtivasPrescritas || 0} prescrição(ões) ativa(s) registrada(s).`
         ],
         criticalRisks: [
-          'Gabriel Sampaio (74 dias) e Patricia Alcantara (68 dias) com treinos desatualizados, risco de estagnação de resultados.',
-          '18 alunos sem avaliação física recente podem perder motivação pela ausência de gráficos comparativos.',
-          'Sobrecarga pontual de prescrição concentrada no Prof. Carlos Silva.'
+          'Manter a periodicidade de revisão das fichas conforme evolução de cada aluno.'
         ],
         actionableSuggestions: [
           {
             id: 'trn_act_1',
-            title: 'Mutirão de Atualização das 16 Fichas Vencidas',
-            description: 'Distribuir as 16 fichas entre os professores de plantão no horário de menor movimento da manhã.',
-            priority: 'alta',
-            timeframe: 'Próximos 3 dias',
-            expectedImpact: '100% dos alunos com novo estímulo de treino e periodização atualizada',
-            suggestedAction: 'Abrir a aba de Treinos e filtrar fichas com mais de 60 dias',
-            targetTab: 'treinos'
-          },
-          {
-            id: 'trn_act_2',
-            title: 'Agendamento Proativo de Reavaliação Física',
-            description: 'Convidar os 18 alunos que completaram 60 dias do último laudo para aferir percentual de gordura e ganho de massa.',
+            title: 'Acompanhar prescrições e avaliações físicas',
+            description: 'Garantir que todos os alunos ativos tenham ficha de treino atualizada.',
             priority: 'media',
-            timeframe: 'Próximos 7 dias',
-            expectedImpact: 'Geração de R$ 1.800 em taxas de avaliação ou fidelização do plano',
-            suggestedAction: 'Acessar aba de Avaliações Físicas e convidar alunos',
-            targetTab: 'avaliacoes'
-          },
-          {
-            id: 'trn_act_3',
-            title: 'Desafio Mensal de Frequência e Conquistas no App',
-            description: 'Premiar alunos que completarem mais de 16 treinos no mês com uma coqueteleira personalizada da academia.',
-            priority: 'baixa',
-            timeframe: 'Início do próximo mês',
-            expectedImpact: 'Elevação da frequência média de 3.2 para 3.8 treinos por semana',
-            suggestedAction: 'Divulgar regras no mural e no feed do app do aluno'
+            timeframe: 'Contínuo',
+            expectedImpact: 'Maior aderência e resultado para os alunos',
+            suggestedAction: 'Acessar aba Treino',
+            targetTab: 'treino'
           }
         ],
         decisionSimulation: {
-          scenario: 'Atualização imediata das 16 fichas + mutirão de avaliações físicas',
-          ifActionTaken: 'Taxa de fichas em dia alcança 98% e o índice de satisfação técnica do corpo docente sobe para 96%.',
-          ifNoAction: 'Alunos com fichas antigas entram em desmotivação muscular e aumentam chance de evasão em até 40%.'
+          scenario: 'Atualização periódica das fichas de treino',
+          ifActionTaken: 'Aumento de engajamento e retenção dos alunos.',
+          ifNoAction: 'Estagnação na progressão de treinos.'
         },
         keyMetricsSnapshot: metrics
       };
@@ -943,95 +763,34 @@ export function generateDeterministicReport(
         subTab,
         subTabTitle,
         generatedAt: now,
-        model: 'Gemini 3.8 Flash (Modo Assistido)',
-        healthScore: 94,
+        model: 'Análise Local Baseada em Dados Reais',
+        healthScore: 80,
         status: 'otimo',
-        statusSummary: 'Canal de automação altamente eficiente com 97.4% de entrega e 18 alunos reativados.',
-        executiveSummary: `O robô de mensagens disparou 1.420 avisos automáticos no período, registrando taxa de leitura de 97.4% e resposta de 48.2%. A cobrança preventiva via Pix obteve 84% de quitações antes da data de vencimento. O fluxo de reativação de alunos inativos recuperou 18 matrículas sem custo comissionado, gerando receita estimada de R$ 25.200 em valor anualizado.`,
-        goalsComparison: [
-          {
-            goalId: 'delivery_rate',
-            goalName: 'Taxa de Entrega & Leitura',
-            targetValue: '95%',
-            currentValue: '97.4%',
-            status: 'atingida',
-            deviation: '+2.4%',
-            comment: 'Conexão estável e números validados na base cadastral.'
-          },
-          {
-            goalId: 'response_rate',
-            goalName: 'Taxa de Resposta do Aluno',
-            targetValue: '45%',
-            currentValue: '48.2%',
-            status: 'atingida',
-            deviation: '+3.2%',
-            comment: 'Mensagens humanizadas e cordiais gerando engajamento espontâneo.'
-          },
-          {
-            goalId: 'recovery_conversion',
-            goalName: 'Reativação de Inativos',
-            targetValue: '15%',
-            currentValue: '18 matrículas',
-            status: 'atingida',
-            deviation: '+3 matrículas',
-            comment: 'Campanha de retorno superou a estimativa inicial.'
-          },
-          {
-            goalId: 'opt_out_rate',
-            goalName: 'Taxa de Bloqueio / Descanso',
-            targetValue: '< 1.0%',
-            currentValue: '0.4%',
-            status: 'atingida',
-            deviation: '-0.6% (Ótimo)',
-            comment: 'Sem registros de spam ou bloqueios de número pelo WhatsApp.'
-          }
-        ],
+        statusSummary: `${metrics.contatosAptos || 0} contato(s) apto(s) na base (alunos e leads).`,
+        executiveSummary: `A base real soma ${metrics.alunosCadastrados || 0} aluno(s) e ${metrics.leadsNoFunil || 0} lead(s) aptos para comunicação e automações de atendimento.`,
+        goalsComparison: [],
         keyStrengths: [
-          'Redução drástica de inadimplência preventiva: 84% pagam antes de vencer ao receberem o código Pix Copia e Cola.',
-          'Zero custo com envio de SMS tradicional ou plataformas caras de terceiros.',
-          'Confirmação de aula experimental automatizada elevou presença para 78%.'
+          `${metrics.contatosAptos || 0} contato(s) cadastrado(s) na unidade.`
         ],
         criticalRisks: [
-          'Evitar disparos múltiplos no mesmo dia para não sobrecarregar o aluno com notificações.',
-          'Manter respostas com tom de consultoria e atenção humanizada quando o aluno faz perguntas complexas.',
-          'Atualizar números de telefone com DDD incorreto cadastrados na recepção.'
+          'Manter números de telefone sempre atualizados com DDD.'
         ],
         actionableSuggestions: [
           {
             id: 'wpp_act_1',
-            title: 'Ativação do Lembrete de Aniversário Automático com Cupom',
-            description: 'Programar o robô para enviar mensagem carinhosa às 09:00 da manhã do aniversário do aluno.',
-            priority: 'alta',
-            timeframe: 'Próximos 2 dias',
-            expectedImpact: 'Fortalecimento do vínculo e atração do aluno para a academia no seu dia especial',
-            suggestedAction: 'Verificar status da automação de aniversários',
-            targetTab: 'crm'
-          },
-          {
-            id: 'wpp_act_2',
-            title: 'Automação de Boas-Vindas Pós-Primeiro Treino',
-            description: 'Disparar mensagem no dia seguinte à primeira presença perguntando como o aluno está se sentindo.',
+            title: 'Configurar regras de atendimento e mensagens rápidas',
+            description: 'Organizar o fluxo de comunicação com leads e alunos.',
             priority: 'media',
-            timeframe: 'Próxima semana',
-            expectedImpact: 'Redução de desistência nos primeiros 30 dias de matrícula em 45%',
-            suggestedAction: 'Configurar mensagem no gatilho de primeiro check-in',
-            targetTab: 'crm'
-          },
-          {
-            id: 'wpp_act_3',
-            title: 'Higienização de Números Inválidos no Cadastro de Alunos',
-            description: 'Identificar 12 alunos cadastrados com telefone sem o dígito 9 ou sem DDD.',
-            priority: 'baixa',
-            timeframe: 'Próximos 15 dias',
-            expectedImpact: 'Garantir 100% de alcance nas notificações urgentes da academia',
-            suggestedAction: 'Filtrar cadastros incompletos na aba de Clientes',
-            targetTab: 'clientes'
+            timeframe: 'Esta semana',
+            expectedImpact: 'Agilidade no atendimento e cobrança preventiva',
+            suggestedAction: 'Acessar módulo WhatsApp',
+            targetTab: 'whatsapp'
           }
         ],
         decisionSimulation: {
-          scenario: 'Expansão dos fluxos de boas-vindas e aniversário automatizados',
-          ifActionTaken: 'A retenção no primeiro mês de novos alunos sobe de 82% para 94%, agregando valor duradouro à marca.',
-          ifNoAction: 'Perda de oportunidade de encantar o aluno nos primeiros momentos da sua jornada na academia.'
+          scenario: 'Organização dos contatos reais no atendimento',
+          ifActionTaken: 'Respostas mais rápidas e padronizadas.',
+          ifNoAction: 'Atendimento manual sem histórico centralizado.'
         },
         keyMetricsSnapshot: metrics
       };
@@ -1042,59 +801,111 @@ export function generateDeterministicReport(
         subTab,
         subTabTitle,
         generatedAt: now,
-        model: 'Gemini 3.8 Flash (Modo Assistido)',
-        healthScore: 85,
+        model: 'Análise Local Baseada em Dados Reais',
+        healthScore: 80,
         status: 'otimo',
-        statusSummary: 'Métricas analisadas e alinhadas aos objetivos estratégicos.',
-        executiveSummary: `Análise consolidada para ${subTabTitle}. Todos os indicadores operam dentro dos parâmetros esperados de mercado.`,
+        statusSummary: 'Métricas reais consolidadas.',
+        executiveSummary: `Análise consolidada para ${subTabTitle} com base nos registros atuais da unidade.`,
         goalsComparison: [],
-        keyStrengths: ['Equipe engajada', 'Operação lucrativa'],
-        criticalRisks: ['Monitorar despesas sazonais'],
+        keyStrengths: ['Dados reais carregados corretamente.'],
+        criticalRisks: [],
         actionableSuggestions: [],
         decisionSimulation: {
-          scenario: 'Manutenção do padrão',
-          ifActionTaken: 'Crescimento constante',
-          ifNoAction: 'Estabilidade'
+          scenario: 'Acompanhamento contínuo',
+          ifActionTaken: 'Indicadores sempre atualizados',
+          ifNoAction: 'Monitoramento padrão'
         },
         keyMetricsSnapshot: metrics
       };
   }
 }
 
-// Chamar endpoint do backend ou acionar fallback
+export function normalizeDashboardAiReport(
+  raw: unknown,
+  subTab: string,
+  metrics: Record<string, any>
+): DashboardAiReport | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, any>;
+  const subTabTitle = String(obj.subTabTitle || SUBTAB_TITLES[subTab] || subTab.toUpperCase());
+  const now = new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  const rawStatus = String(obj.status || 'atencao');
+  const status: DashboardAiReport['status'] =
+    rawStatus === 'otimo' || rawStatus === 'atencao' || rawStatus === 'critico' ? rawStatus : 'atencao';
+
+  return {
+    subTab: String(obj.subTab || subTab),
+    subTabTitle,
+    generatedAt: String(obj.generatedAt || now),
+    model: String(obj.model || 'gemini-4-hydrogen'),
+    healthScore: typeof obj.healthScore === 'number' && Number.isFinite(obj.healthScore)
+      ? Math.max(0, Math.min(100, Math.round(obj.healthScore)))
+      : 80,
+    status,
+    statusSummary: String(obj.statusSummary || 'Análise operacional concluída.'),
+    executiveSummary: String(obj.executiveSummary || ''),
+    goalsComparison: Array.isArray(obj.goalsComparison) ? obj.goalsComparison : [],
+    keyStrengths: Array.isArray(obj.keyStrengths) ? obj.keyStrengths.map(String) : [],
+    criticalRisks: Array.isArray(obj.criticalRisks) ? obj.criticalRisks.map(String) : [],
+    actionableSuggestions: Array.isArray(obj.actionableSuggestions) ? obj.actionableSuggestions : [],
+    decisionSimulation: obj.decisionSimulation && typeof obj.decisionSimulation === 'object'
+      ? {
+          scenario: String(obj.decisionSimulation.scenario || 'Cenário estratégico'),
+          ifActionTaken: String(obj.decisionSimulation.ifActionTaken || ''),
+          ifNoAction: String(obj.decisionSimulation.ifNoAction || ''),
+        }
+      : {
+          scenario: 'Cenário estratégico',
+          ifActionTaken: 'Melhora contínua nos indicadores acompanhados.',
+          ifNoAction: 'Estagnação ou agravamento dos gargalos atuais.',
+        },
+    keyMetricsSnapshot: obj.keyMetricsSnapshot && typeof obj.keyMetricsSnapshot === 'object'
+      ? obj.keyMetricsSnapshot
+      : metrics,
+  };
+}
+
+// Chamar endpoint do backend e validar resposta estruturada
 export async function fetchDashboardAiReport(
   subTab: string,
   metrics: Record<string, any>,
   config: SubTabGoalsConfig
 ): Promise<DashboardAiReport> {
   const subTabTitle = SUBTAB_TITLES[subTab] || subTab.toUpperCase();
+  const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
 
-  try {
-    const response = await fetch('/api/ai/dashboard-report', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        subTab,
-        subTabTitle,
-        metricsData: metrics,
-        goalsConfig: config,
-        focusMode: config.focusMode,
-        customNotes: config.customNotes
-      })
-    });
+  const response = await fetch('/api/ai/dashboard-report', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+    },
+    body: JSON.stringify({
+      subTab,
+      subTabTitle,
+      metricsData: metrics,
+      goalsConfig: config,
+      focusMode: config.focusMode,
+      customNotes: config.customNotes
+    })
+  });
 
-    if (response.ok) {
-      const data = await response.json();
-      if (data && data.report) {
-        return data.report;
-      }
-    }
-  } catch (err) {
-    console.warn(`[AI Dashboard Service] Chamada API falhou ou offline (${err}). Ativando motor de análise determinístico avançado.`);
+  const data = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(
+      data?.error ||
+      data?.message ||
+      'Não foi possível gerar a análise com IA agora. Verifique a chave de API em Settings > Secrets.'
+    );
   }
 
-  // Fallback garantido
-  return generateDeterministicReport(subTab, metrics, config);
+  const normalized = normalizeDashboardAiReport(data?.report, subTab, metrics);
+  if (!normalized) {
+    throw new Error('Resposta inválida do serviço de análise de IA.');
+  }
+
+  return normalized;
 }

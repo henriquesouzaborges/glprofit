@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Salad, 
   FileText, 
@@ -25,6 +25,8 @@ import {
   Share2
 } from 'lucide-react';
 import { Student, NutricaoSubTab, SystemUser } from '../../types';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { auth, db } from '../../services/firebaseDbService';
 
 interface NutricaoTabProps {
   students: Student[];
@@ -348,8 +350,35 @@ export const NutricaoTab: React.FC<NutricaoTabProps> = ({
   const [internalStudentId, setInternalStudentId] = useState<string>(() => {
     return selectedStudentId || (students.length > 0 ? students[0].id : '');
   });
-  const [notifiedEmails, setNotifiedEmails] = useState<Record<string, boolean>>({});
+  const [notifiedEmails, setNotifiedEmails] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('glprofit_nutricao_notify');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
   const [showNotificationToast, setShowNotificationToast] = useState(false);
+
+  useEffect(() => {
+    const uid = auth?.currentUser?.uid;
+    if (!uid) return;
+    const unsub = onSnapshot(
+      doc(db, 'system_settings', `nutricao_notify_${uid}`),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as any;
+        if (data?.notifiedSubTabs && typeof data.notifiedSubTabs === 'object') {
+          setNotifiedEmails(data.notifiedSubTabs);
+          try {
+            localStorage.setItem('glprofit_nutricao_notify', JSON.stringify(data.notifiedSubTabs));
+          } catch {}
+        }
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [currentUser?.id]);
 
   const currentStudent = students.find(s => s.id === (selectedStudentId || internalStudentId)) || students[0];
 
@@ -363,7 +392,24 @@ export const NutricaoTab: React.FC<NutricaoTabProps> = ({
   };
 
   const handleNotifyMe = () => {
-    setNotifiedEmails(prev => ({ ...prev, [activeSubTab]: true }));
+    const next = { ...notifiedEmails, [activeSubTab]: true };
+    setNotifiedEmails(next);
+    try {
+      localStorage.setItem('glprofit_nutricao_notify', JSON.stringify(next));
+    } catch {}
+    const uid = auth?.currentUser?.uid;
+    if (uid) {
+      setDoc(
+        doc(db, 'system_settings', `nutricao_notify_${uid}`),
+        {
+          id: `nutricao_notify_${uid}`,
+          userId: uid,
+          notifiedSubTabs: next,
+          updatedAt: new Date().toISOString()
+        },
+        { merge: true }
+      ).catch(() => {});
+    }
     setShowNotificationToast(true);
     setTimeout(() => {
       setShowNotificationToast(false);

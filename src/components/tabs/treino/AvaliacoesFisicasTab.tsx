@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   ClipboardCheck, 
   Plus, 
@@ -35,13 +35,24 @@ import {
   Dumbbell,
   Target
 } from 'lucide-react';
-import { Student, PhysicalAssessmentData } from '../../../types';
+import { Student, PhysicalAssessmentData, SystemUser } from '../../../types';
+import { getCompanyStaffUsers } from '../../../services/userService';
+import { getFolhaTeachers } from '../../../services/folhaPontoService';
+import {
+  deletePhysicalAssessment,
+  savePhysicalAssessment,
+  subscribePhysicalAssessments
+} from '../../../services/assessmentService';
 
 interface AvaliacoesFisicasTabProps {
   students: Student[];
   selectedStudentId?: string;
   onSelectStudentId?: (id: string) => void;
   onExportPdf?: () => void;
+  currentUser?: SystemUser | null;
+  assessments?: PhysicalAssessmentData[];
+  onSaveAssessment?: (assessment: PhysicalAssessmentData) => void;
+  onDeleteAssessment?: (id: string) => void;
 }
 
 // Initial Production State (empty)
@@ -51,13 +62,63 @@ export const AvaliacoesFisicasTab: React.FC<AvaliacoesFisicasTabProps> = ({
   students,
   selectedStudentId: propStudentId,
   onSelectStudentId,
-  onExportPdf
+  onExportPdf,
+  currentUser,
+  assessments: propAssessments,
+  onSaveAssessment,
+  onDeleteAssessment
 }) => {
+  const [teamSyncTick, setTeamSyncTick] = useState(0);
+  useEffect(() => {
+    const refreshTeam = () => setTeamSyncTick(t => t + 1);
+    window.addEventListener('glprofit_system_users_updated', refreshTeam);
+    window.addEventListener('glprofit_folha_updated', refreshTeam);
+    window.addEventListener('storage', refreshTeam);
+    return () => {
+      window.removeEventListener('glprofit_system_users_updated', refreshTeam);
+      window.removeEventListener('glprofit_folha_updated', refreshTeam);
+      window.removeEventListener('storage', refreshTeam);
+    };
+  }, []);
+
+  const activeEvaluators = useMemo(() => {
+    const map = new Map<string, string>();
+    const activeCompanyId = currentUser?.companyId || currentUser?.empresaId;
+    getFolhaTeachers(activeCompanyId)
+      .filter(t => t.active !== false)
+      .forEach(t => {
+        const clean = (t.name || '').trim();
+        if (clean) map.set(clean.toLowerCase(), clean);
+      });
+    getCompanyStaffUsers(currentUser, { includeInactive: false }).forEach(u => {
+      const clean = (u.name || '').trim();
+      if (clean && !map.has(clean.toLowerCase())) {
+        map.set(clean.toLowerCase(), clean);
+      }
+    });
+    return Array.from(map.values());
+  }, [currentUser, teamSyncTick]);
+
   const [internalStudentId, setInternalStudentId] = useState(propStudentId || students[0]?.id || 'std-1');
   const activeStudentId = propStudentId || internalStudentId;
 
-  // Assessments state
-  const [assessments, setAssessments] = useState<PhysicalAssessmentData[]>(INITIAL_ASSESSMENTS);
+  // Assessments state (lifted from App.tsx or subscribed directly from Firestore)
+  const [internalAssessments, setInternalAssessments] = useState<PhysicalAssessmentData[]>(INITIAL_ASSESSMENTS);
+  const assessments = propAssessments !== undefined ? propAssessments : internalAssessments;
+
+  useEffect(() => {
+    if (propAssessments !== undefined) return;
+    const companyId = currentUser?.companyId || currentUser?.empresaId;
+    const isMaster =
+      currentUser?.role === 'admin' ||
+      currentUser?.isMasterAdmin === true ||
+      currentUser?.email?.toLowerCase() === 'glprofit.adm@gmail.com';
+    const unsub = subscribePhysicalAssessments(
+      (items) => setInternalAssessments(items),
+      { companyId, isMaster }
+    );
+    return () => unsub();
+  }, [propAssessments, currentUser?.companyId, currentUser?.empresaId, currentUser?.role, currentUser?.isMasterAdmin, currentUser?.email]);
 
   // Filter assessments for active student
   const studentAssessments = useMemo(() => {
@@ -117,7 +178,14 @@ export const AvaliacoesFisicasTab: React.FC<AvaliacoesFisicasTabProps> = ({
   };
 
   const handleDeleteAssessment = (id: string) => {
-    setAssessments(prev => prev.filter(a => a.id !== id));
+    if (propAssessments === undefined) {
+      setInternalAssessments(prev => prev.filter(a => a.id !== id));
+    }
+    if (onDeleteAssessment) {
+      onDeleteAssessment(id);
+    } else {
+      void deletePhysicalAssessment(id).catch(() => {});
+    }
     setShowDeleteConfirm(false);
     showToast('Avaliação física removida com sucesso.');
   };
@@ -144,7 +212,9 @@ export const AvaliacoesFisicasTab: React.FC<AvaliacoesFisicasTabProps> = ({
 
   // Form State for New Assessment Modal
   const [newDate, setNewDate] = useState(new Date().toISOString().slice(0, 10));
-  const [newEvaluator, setNewEvaluator] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [newEvaluator, setNewEvaluator] = useState(
+    () => currentUser?.name || activeEvaluators[0] || 'Equipe Técnica'
+  );
   const [newObjective, setNewObjective] = useState(activeAssessment?.objective || 'Hipertrofia e Redução de Gordura');
   const [newWeight, setNewWeight] = useState<number>(activeAssessment?.weightKg || 75);
   const [newHeight, setNewHeight] = useState<number>(activeAssessment?.heightCm || 178);
@@ -272,7 +342,14 @@ export const AvaliacoesFisicasTab: React.FC<AvaliacoesFisicasTabProps> = ({
       generalNotes: 'Nova avaliação física concluída com sucesso no sistema.'
     };
 
-    setAssessments([createdAssessment, ...assessments]);
+    if (propAssessments === undefined) {
+      setInternalAssessments([createdAssessment, ...assessments]);
+    }
+    if (onSaveAssessment) {
+      onSaveAssessment(createdAssessment);
+    } else {
+      void savePhysicalAssessment(createdAssessment, currentStudent, currentUser).catch(() => {});
+    }
     setSelectedAssessmentId(createdAssessment.id);
     setShowNewAssessmentModal(false);
     showToast('Nova Avaliação Física cadastrada com sucesso!');
@@ -420,7 +497,7 @@ export const AvaliacoesFisicasTab: React.FC<AvaliacoesFisicasTabProps> = ({
                 </span>
               </div>
               <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
-                <span>Avaliador: <strong className="text-slate-700">{activeAssessment?.evaluator || 'Prof. Gianluca Marinho'}</strong></span>
+                <span>Avaliador: <strong className="text-slate-700">{activeAssessment?.evaluator || 'Equipe Técnica'}</strong></span>
                 <span>• Objetivo: <strong className="text-blue-700">{activeAssessment?.objective || 'Condicionamento'}</strong></span>
               </div>
             </div>
@@ -1306,11 +1383,22 @@ export const AvaliacoesFisicasTab: React.FC<AvaliacoesFisicasTabProps> = ({
                     <label className="block font-semibold text-slate-700 mb-1">Avaliador Responsável</label>
                     <input
                       type="text"
+                      list="assessment-evaluators-list"
                       value={newEvaluator}
                       onChange={(e) => setNewEvaluator(e.target.value)}
+                      placeholder={
+                        activeEvaluators.length > 0
+                          ? `Selecione da equipe ou digite (ex: ${activeEvaluators[0]})`
+                          : 'Nome do avaliador responsável...'
+                      }
                       required
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white text-slate-900 font-medium focus:border-blue-600 focus:outline-hidden"
                     />
+                    <datalist id="assessment-evaluators-list">
+                      {activeEvaluators.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Protocolo Antropométrico</label>

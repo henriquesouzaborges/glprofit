@@ -4,9 +4,10 @@ import logoOficial from '../assets/images/gl-pro-fit-logo-oficial.png';
 interface GLProFitLogoProps {
   className?: string;
   theme?: 'dark' | 'light';
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   showSubtitle?: boolean;
   variant?: 'official' | 'vector' | 'image';
+  style?: React.CSSProperties;
 }
 
 export const GLProFitLogo: React.FC<GLProFitLogoProps> = ({
@@ -14,12 +15,14 @@ export const GLProFitLogo: React.FC<GLProFitLogoProps> = ({
   theme = 'dark',
   size = 'md',
   showSubtitle = true,
-  variant = 'official'
+  variant = 'official',
+  style
 }) => {
   const [imageError, setImageError] = useState(false);
 
-  // Dimension mapping
+  // Dimension mapping (xs = 1/4 of sm official dimensions: 189px / 4 = 47.25px, 68px / 4 = 17px)
   const dimensions = {
+    xs: { width: 45, height: 17 },
     sm: { width: 180, height: 50 },
     md: { width: 260, height: 75 },
     lg: { width: 340, height: 95 },
@@ -41,7 +44,7 @@ export const GLProFitLogo: React.FC<GLProFitLogoProps> = ({
         alt="GL PRO FIT — Performance • Análise • Controle"
         draggable={false}
         className={`block h-auto select-none ${className}`}
-        style={{ width: '100%', maxWidth: dimensions.width * 1.05 }}
+        style={{ width: '100%', maxWidth: dimensions.width * 1.05, ...style }}
       />
     );
   }

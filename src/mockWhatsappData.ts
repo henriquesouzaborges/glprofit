@@ -22,9 +22,13 @@ export const INITIAL_WHATSAPP_CONNECTION: WhatsappConnectionInfo = {
   connectedAt: ''
 };
 
-export const WHATSAPP_AGENTS = [
-  { id: 'gianluca', name: 'Gianluca Marinho', role: 'Administrador & Diretoria', online: true, activeChats: 0 }
-];
+export const WHATSAPP_AGENTS: {
+  id: string;
+  name: string;
+  role: string;
+  online: boolean;
+  activeChats: number;
+}[] = [];
 
 export const INITIAL_WHATSAPP_CHATS: WhatsappChat[] = [];
 

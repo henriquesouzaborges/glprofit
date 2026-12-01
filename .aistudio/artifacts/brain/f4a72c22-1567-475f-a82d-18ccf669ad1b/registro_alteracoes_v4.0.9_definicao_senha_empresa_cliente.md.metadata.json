@@ -1,0 +1,5 @@
+{
+  "summary":  "Registro técnico da versão v4.0.9 do GL PRO FIT: definição e vinculação direta de senha de acesso para Empresas Clientes no Firebase Authentication + endpoint /api/empresas/:empresaId/set-password.",
+  "updatedAt":  "2026-11-23T11:35:51.066469273Z",
+  "userFacing":  true
+}

@@ -14,16 +14,337 @@ export interface SystemVersionInfo {
   changelog: ChangelogItem[];
 }
 
-export const APP_VERSION = 'v2.6.14';
-export const BUILD_DATE = '2026-11-16';
+export const APP_VERSION = 'v4.0.32';
+export const BUILD_DATE = '2026-11-25';
 
 export const SYSTEM_VERSION_INFO: SystemVersionInfo = {
-  version: 'v2.6.14',
+  version: 'v4.0.32',
   versionName: 'GL PRO FIT Enterprise Suite',
-  releaseDate: '16 de Novembro de 2026',
-  buildNumber: '20261116.12',
+  releaseDate: '25 de Novembro de 2026',
+  buildNumber: '20261125.09',
   status: 'stable',
   changelog: [
+    {
+      version: 'v4.0.32',
+      date: '25/11/2026',
+      description: 'Exibição visível do diretório log/ e dos arquivos diários log/dd-mm-aaaa.log na árvore de arquivos do projeto.',
+      highlights: [
+        'Visibilidade na Árvore do Projeto (.gitignore): Adicionadas as regras !log/ e !log/*.log para que a pasta log/ na raiz do projeto e os arquivos diários (ex: log/25-11-2026.log) não sejam ocultados pelo filtro padrão *.log do explorador de arquivos'
+      ]
+    },
+    {
+      version: 'v4.0.31',
+      date: '25/11/2026',
+      description: 'Implementação do serviço centralizado de logs físicos diários no backend (log/dd-mm-aaaa.log) em modo append com fuso horário de Brasília (UTC-3) e interceptor global de requisições API.',
+      highlights: [
+        'Diretório e Arquivos Diários Automáticos (server.ts): Verificação e criação automática da pasta log/ na raiz do backend via mkdirSync, gerando arquivos diários nomeados estritamente como dd-mm-aaaa.log no fuso America/Sao_Paulo (UTC-3) em modo appendFile',
+        'Middleware Interceptor Global ([INFO], [WARN], [ERROR]): Registro automático de ações de API, tentativas de acesso negado/alertas de validação e exceções não tratadas no padrão [DD/MM/AAAA HH:MM:SS] [NÍVEL] [MÓDULO/ROTA] - Descrição do evento | Usuário/IP com sanitização contra log injection'
+      ]
+    },
+    {
+      version: 'v4.0.30',
+      date: '25/11/2026',
+      description: 'Correção definitiva da falha de permissão (Missing or insufficient permissions) ao cadastrar novos colaboradores/professores por contas de Empresa Cliente no Cloud Firestore.',
+      highlights: [
+        'Eliminação do Deadlock de Auto-Sincronização em users, system_users, empresas_clientes e folha_teachers (firestore.rules & DeployRules): Autorização direta para que operadores e colaboradores recém-provisionados (request.auth.uid == userId) criem ou atualizem o próprio perfil não-admin vinculado a um companyId válido, além de permitir que o proprietário autenticado da empresa sincronize seu próprio documento em empresas_clientes/{empresaId} quando criado localmente',
+        'Persistência Dupla com Fallback via Sessão Autenticada Secundária (ConfiguracoesTab.tsx & firebase.ts): Gravação imediata de users/{uid}, system_users/{uid} e folha_teachers/{uid} dentro do callback onAuthenticatedWrite de registerFirebaseAuthAccount, garantindo que se a sessão primária do operador enfrentar qualquer divergência transitória de perfil, o documento seja gravado pela sessão autenticada recém-criada do colaborador antes do signOut secundário',
+        'Auto-Bootstrap de Empresa e Perfil de Operador na Sessão Ativa (App.tsx & ConfiguracoesTab.tsx): Sincronização automática de empresas_clientes/{companyId}, users/{uid} e system_users/{uid} tanto na retomada de login da empresa quanto na pré-validação de handleAddUser'
+      ]
+    },
+    {
+      version: 'v4.0.29',
+      date: '25/11/2026',
+      description: 'Auditoria completa e blindagem de segurança ponta a ponta: isolamento multi-tenant no Cloud Firestore e listeners, validação estrita de URLs e payloads, proteção LGPD para dados clínicos, endurecimento de cabeçalhos HTTP e revogação imediata de sessões desativadas.',
+      highlights: [
+        'Regras do Firestore Endurecidas e Implantadas (firestore.rules & DeployRules): Separação explícita get/list/create/update/delete com isolamento multi-tenant (matchesOptionalTenant) em 20+ coleções operacionais e comerciais (workouts, nutrition_plans, exercise_load_logs, pay_recurring, recurring_charges, payment_links, comandas, products, stock_movements, suppliers, additional_services, classes, crm_activities, leads, crm_automations, satisfaction_surveys, calendar_events, whatsapp_chats, whatsapp_messages, lesson_plans e exercises_catalog), remoção do perfil financeiro do acesso a dados clínicos (LGPD), restrição estrita em system_settings e validação de tamanho/campos em security_audit_logs',
+        'Blindagem de Listeners, Sincronizações e Fluxos Multi-Tenant (App.tsx, FinanceiroTab.tsx, VbSportPayTab.tsx, TreinosTab.tsx, ExerciseCatalogView.tsx, PlanoTreinoView.tsx, whatsappService.ts, notificationService.ts, securityService.ts): Listener de system_settings restrito ao documento general, remoção do financeiro das assinaturas clínicas, bloqueio de fallback não filtrado quando activeEmpId está ausente nos 15 syncs automáticos, isolamento de pay_pix_config_{companyId} por empresa, sanitização estrita de URLs http/https contra links maliciosos e limitação de campos nos logs de auditoria',
+        'Hardening do Servidor & Suíte de Verificação (server.ts, tests/rules.test.ts, tests/serverSecurity.test.ts, walkthrough.md): Cabeçalhos HTTP seguros compatíveis com iFrame, remoção de X-Powered-By, escape HTML no e-mail transacional de boas-vindas, validação estrita de IDs de empresa/equipe (isValidEntityId) e verificação de conta ativa (active !== false) em tempo real para tokens em cache'
+      ]
+    },
+    {
+      version: 'v4.0.28',
+      date: '25/11/2026',
+      description: 'Varredura completa e correção definitiva dos caminhos de criação, edição, sincronização e vínculo empresarial de usuários/professores no Firebase Auth e Cloud Firestore.',
+      highlights: [
+        'Implantação das Regras Hardened no Cloud Firestore (firestore.rules & DeployRules): Otimização da complexidade de expressão das regras multi-tenant mantendo bloqueio de senha, proteção anti-admin e autorização segura do proprietário e gestores da empresa cliente em users, system_users, empresas_clientes e folha_teachers',
+        'Pré-validação & Sincronização do Gestor antes do Firebase Auth (ConfiguracoesTab.tsx & LoginPage.tsx): Verificação obrigatória da empresa em empresas_clientes/{companyId} (com auto-vínculo de authUid para o proprietário), alinhamento integral de users/{uid} e system_users/{uid}, checagem prévia de duplicidade no Firestore e remoção de placeholders emp-usr-* legados, evitando contas órfãs no Auth e erros de permissão',
+        'Consistência em Edição, Status, Folha de Ponto e Provisionamento (App.tsx, userService.ts, folhaPontoService.ts, server.ts): Remoção de erros silenciados em edição/status de usuários, sincronização seletiva de folha_teachers sem lotes legados inválidos, proteção contra sobrescrita de UID real por placeholders emp-usr-* e bloqueio cross-tenant (HTTP 409) no backend /api/team/users'
+      ]
+    },
+    {
+      version: 'v4.0.27',
+      date: '25/11/2026',
+      description: 'Correção definitiva do erro "Missing or insufficient permissions" ao cadastrar novos usuários/professores no Cloud Firestore, fortalecendo regras multi-tenant, sincronização de perfil do operador e validação de sessão Firebase Auth.',
+      highlights: [
+        'Regras Firestore Hardened e Multi-Tenant (firestore.rules & DeployRules): Adicionado fallback sysUserDocData() em userRole()/userCompanyId(), comparação case-insensitive (.lower()) e verificação por authUid em isCompanyOwnerByEmail(), autorização direta do proprietário da empresa cliente para criar/atualizar equipe do próprio tenant em users, system_users e folha_teachers sem escalação para admin e recuperação segura de cadastros órfãos sem companyId',
+        'Blindagem de handleAddUser e Login (ConfiguracoesTab.tsx & LoginPage.tsx): Validação explícita de alinhamento entre sessão Firebase Auth e usuário ativo na interface, verificação real do perfil do operador em users/system_users antes do cadastro da equipe, bloqueio de gravação em tenant inválido e truncamento defensivo de campos (name/email <= 128)'
+      ]
+    },
+    {
+      version: 'v4.0.26',
+      date: '25/11/2026',
+      description: 'Ecossistema 100% persistido no Firebase Firestore em tempo real: todos os cadastros, avaliações, check-ins, treinos, planos de aula, tarefas, agenda, metas de IA e exclusões sincronizados entre usuários e dispositivos.',
+      highlights: [
+        'Persistência Atômica e Tempo Real no App.tsx & firebaseDbService.ts: Gravações e exclusões diretas por documento (saveDocToFirestore / deleteDocFromFirestore) em agendamentos, clientes, transações, turmas/presenças, CRM, comandas, estoque, Pay, planos e importações, além de assinaturas elevadas de wellness_checkins e physical_assessments e alinhamento completo de defaultMappings',
+        'Serviço Unificado de Avaliações e Sub-Registros (assessmentService.ts & 10 sub-views de Avaliações): Persistência em tempo real nas coleções physical_assessments e assessment_sub_records para Anamnese, Dobras Cutâneas, Bioimpedância, Perimetria, Fotos Posturais, Testes Funcionais/Força/Campo/Salto/Personalizados, protocolos e sessões do hub',
+        'Operação Diária, Treino, Nutrição, Bem-Estar e Dashboards em Nuvem: Sincronização em Firestore para Tarefas (team_tasks), Folha de Ponto e Eventos (folha_teachers/turmas/eventos/records), Compromissos da Agenda (professor_commitments), Grupos de Elenco & Hooper (elenco_groups e wellness_thresholds), Nutrição (nutrition_plans), Planos de Aula (lesson_plans), Templates Customizados e Metas dos Dashboards (assessment_sub_records)'
+      ]
+    },
+    {
+      version: 'v4.0.25',
+      date: '25/11/2026',
+      description: 'Consumo estrito dos planos reais cadastrados em FichaCompletaAlunoView e correção definitiva do salvamento de novos professores/usuários no Firebase Auth, Firestore e Folha de Ponto.',
+      highlights: [
+        'Resolução Fidedigna de Planos na Ficha 360° e Alunos (studentService.ts, FichaCompletaAlunoView.tsx, AlunosTab.tsx, NovoAlunoModal.tsx): Implementado resolveStudentPlan(student, plans) e helpers compatíveis com os schemas nome/valor/tipo e name/price/billingCycle, isolados ao tenant do aluno, removendo valores padrão ou fixos (como birthDate 2000-01-01, chave Pix hardcoded, massas default e planName fictício) e tornando nome/valor do plano vinculados na edição derivados diretamente da lista real de planos cadastrados',
+        'Persistência Real de Professores e Usuários da Equipe (ConfiguracoesTab.tsx, NovoUsuarioModal.tsx, server.ts, firebase.ts, LoginPage.tsx, firestore.rules): Removidos .catch(() => {}) silenciosos na gravação de users e system_users; criação via endpoint POST /api/team/users com verificação Bearer e isolamento por tenant/papel além de fallback cliente com recuperação de UID órfão no Auth, auto-sincronização segura do perfil da Empresa Cliente nas regras do Firestore (implantadas via DeployRules) e gravação real do professor em folha_teachers/{uid} quando vinculado à Folha de Ponto'
+      ]
+    },
+    {
+      version: 'v4.0.24',
+      date: '25/11/2026',
+      description: 'Correção de erro de renderização do React ("Cannot update App while rendering ConfiguracoesTab") causado por despacho de evento síncrono dentro de função updater de estado.',
+      highlights: [
+        'Pureza do Updater de Estado em Usuários & Equipe (ConfiguracoesTab.tsx): Removida a chamada colateral a saveSystemUsers(next) de dentro do callback updater de setUsers(prev => ...) em handleAddUser, eliminando o disparo síncrono do evento glprofit_system_users_updated (que atualizava o estado de App) durante a fase de renderização de ConfiguracoesTab',
+        'Pureza do Updater em Notificações (NotificacoesConfigView.tsx): Movida a persistência savePushNotificationPreferences(next) para fora do callback updater de setPreferences(prev => ...) em handleToggle',
+        'Estabilização de Sincronização de Sessão (App.tsx): Adicionada verificação de igualdade antes de aplicar setCurrentUser em refreshActiveUser para evitar re-renderizações redundantes do componente raiz'
+      ]
+    },
+    {
+      version: 'v4.0.23',
+      date: '24/11/2026',
+      description: 'Saneamento definitivo de planos fictícios legados no campo "Plano Contratado" e no "Resumo de Cobrança do Aluno" quando nenhum plano real foi cadastrado manualmente.',
+      highlights: [
+        'Expurgo Automático de Planos Fictícios Persistidos (studentService.ts, App.tsx): Criados os utilitários sanitizeStudentLegacyPlan, sanitizeStudentsLegacyPlans e hasActiveStudentPlan para identificar e limpar automaticamente vínculos fictícios legados em alunos já salvos no navegador e no Firestore (como "Musculação & Cardio", R$ 149,90, "plan-custom", "plan-1", "plan-kids", "Plano Pro", etc.) sempre que não existir plano manual correspondente cadastrado para a empresa',
+        'Ficha Completa 360° & Resumo de Cobrança do Aluno (FichaCompletaAlunoView.tsx, AlunosTab.tsx): Removido o fallback residual planId: "plan-1" na edição de cadastro, isolados os planos selecionáveis à empresa do aluno, corrigido o bloco "Plano Contratado" e "Próximo Vencimento" para exibir "Sem Plano Definido / Nenhum plano contratado / Sem vencimento" sem dia fictício "10", e ajustado o card "Resumo de Cobrança do Aluno" para informar claramente "Nenhum plano ativo cadastrado ou vinculado a este aluno" em vez de "Plano ativo: ..."',
+        'Limpeza de Fallbacks Residuais (AvaliacoesHubView.tsx, InicioTab.tsx, types.ts): Eliminadas as últimas referências a "Plano Pro", "Plano Musculação", "Vinculado à Academia" e e-mail fictício de fallback, garantindo consistência completa em todas as abas'
+      ]
+    },
+    {
+      version: 'v4.0.22',
+      date: '24/11/2026',
+      description: 'Correção do Controle de Carga & 1RM: eliminação de valores fictícios/automáticos na prescrição de ficha e registro exclusivo após conclusão de treino na sub-aba Treino do Dia.',
+      highlights: [
+        'Eliminação de Cargas & 1RM Fictícios na Prescrição (ControleCargaTab.tsx, workoutService.ts, TreinosTab.tsx): Removida a geração automática de linha-base fictícia (prescribed-base-... / isBaseline), bem como o fallback artificial de 60 kg / 8 reps e o uso de exercício fixo ("Supino Reto com Barra Olímpica"). Quando o aluno ainda não concluiu nenhum treino, o Controle de Carga exibe "--" nos KPIs, 0 sessões e estado vazio direcionando para a sub-aba Treino do Dia',
+        'Registro Real na Conclusão do Treino do Dia (TreinoDoDiaView.tsx, workoutService.ts, App.tsx): Ao clicar em concluir treino na sub-aba Treino do Dia, as cargas reais digitadas (ou prescritas acima de 0 kg) e o 1RM estimado (fórmula de Epley) são gravados em estado, localStorage (vbsport_load_history) e coleção exercise_load_history no Firestore, alimentando imediatamente o Controle de Carga e o relatório PDF',
+        'Segurança Multi-Tenant & Acesso do Aluno no Firestore (firestore.rules, firebase-blueprint.json): Adicionada validação de schema (isValidExerciseLoadLogPayload) e permissão de leitura e registro em exercise_load_history para alunos autenticados vinculados ao seu studentUserId/companyId, mantendo o isolamento por academia'
+      ]
+    },
+    {
+      version: 'v4.0.21',
+      date: '24/11/2026',
+      description: 'Remoção completa de planos, serviços e valores fictícios ou pré-preenchidos no cadastro de alunos e fluxos comerciais, exibindo e vinculando apenas itens cadastrados manualmente.',
+      highlights: [
+        'Cadastro Manual de Alunos sem Plano Fictício (NovoAlunoModal.tsx, App.tsx, FichaCompletaAlunoView.tsx, AlunosTab.tsx): O seletor de planos inicia vazio ("Sem plano vinculado") sem pré-selecionar o primeiro item nem atribuir nome/valor padrão; quando não há plano selecionado, a cobrança na matrícula é bloqueada e o aluno é salvo com "Sem Plano Definido" (R$ 0,00)',
+        'Cadastro Público / Link de Convite & Conversão CRM (CadastroPage.tsx, EnviarLinkCadastroModal.tsx, App.tsx): Eliminados os valores e planos fictícios ("Plano Completo All-Inclusive", "plan-custom", "plan-kids", R$ 149,90 / R$ 159,90 e modalidades fixas), passando a exibir exclusivamente os planos e modalidades reais cadastrados manualmente pela empresa proprietária do link',
+        'Planos, Serviços & Importações 100% Manuais e Multi-Tenant (FinanceiroTab.tsx, PlanosServicosView.tsx, MigracoesConfigView.tsx, migrationService.ts, CrmTab.tsx, CrmKanbanView.tsx, CrmLeadsView.tsx, WhatsappTab.tsx, WhatsappKanbanView.tsx): Unificação dos serviços manuais da empresa entre Configurações e Financeiro com isolamento por companyId/empresaId, e remoção de fallbacks como "Plano Mensal" (R$ 120,00) e "Plano Anual Black VIP" (R$ 119,90)'
+      ]
+    },
+    {
+      version: 'v4.0.20',
+      date: '24/11/2026',
+      description: 'Expurgo automático de alunos órfãos/excluídos, isolamento completo do módulo Usuários & Equipe apenas para colaboradores da empresa e sincronização reativa em cascata com todas as abas e filtros do sistema.',
+      highlights: [
+        'Exclusão Limpa de Alunos & Expurgo de Órfãos (App.tsx, userService.ts): Ao excluir um aluno em Clientes, o registro correspondente de acesso (SystemUser) e os vínculos em empresasClientes são removidos simultaneamente do estado local e do Firestore (system_users/users), além de varredura automática que remove contas de alunos órfãs após hidratação das coleções',
+        'Foco Exclusivo em Equipe da Empresa (ConfiguracoesTab.tsx, NovoUsuarioModal.tsx, EditarUsuarioModal.tsx, userService.ts): Removida qualquer exibição ou criação de alunos no card e módulo Usuários & Equipe por meio de getCompanyStaffUsers(), mantendo o módulo dedicado exclusivamente a professores, auxiliares, secretários, recepção, financeiro e gerentes',
+        'Sincronização Reativa & em Cascata entre Módulos (Agenda, Folha de Ponto, Tarefas, CRM, Modalidades, Metas, Treinos, Avaliações Físicas e Backup): Adição, edição, ativação/desativação ou exclusão de usuário em Usuários & Equipe atualiza em tempo real seletores, filtros por instrutor/responsável/consultor, colunas de tarefas, docentes da Folha de Ponto, grade horária, eventos, modalidades, metas, fichas de treino, avaliações físicas e exportação de backup multi-tenant'
+      ]
+    },
+    {
+      version: 'v4.0.19',
+      date: '24/11/2026',
+      description: 'Novo card e módulo completo de cadastro de usuários da equipe (professores, auxiliares, secretários e demais cargos) com controle granular de permissões nas Configurações da Empresa Cliente.',
+      highlights: [
+        'Card Dedicado no Perfil da Empresa & Módulo em Cadastros da Empresa (ConfiguracoesTab.tsx): Inclusão do card "Equipe, Professores, Auxiliares, Secretários & Permissões" no Perfil da Empresa e do 8º card "Usuários & Equipe" na grade de Cadastros da Empresa, com contadores por função, filtro por cargo e atalhos de cadastro rápido',
+        'Cargos da Equipe & Provisionamento Real Firebase Auth + Firestore (NovoUsuarioModal.tsx, EditarUsuarioModal.tsx, ConfiguracoesTab.tsx, types.ts, firebase-blueprint.json): Suporte explícito aos cargos Professor, Auxiliar, Secretário(a), Recepção/PDV, Financeiro, Gerente de Unidade e Aluno Matriculado (campo cargoLabel), criação real de credenciais via Firebase Authentication preservando a sessão do gestor, gravação em users e system_users (sem senha em texto plano) e vínculo opcional automático à Folha de Ponto para professores',
+        'Preservação Estrita de Permissões de Subusuários (userService.ts, LoginPage.tsx, App.tsx): Separação entre conta principal da empresa (empresa) e subusuários delegados (gerente, treinador, recepcao, financeiro), garantindo que cada colaborador acesse exclusivamente os módulos autorizados pelo gestor dentro do contrato da empresa'
+      ]
+    },
+    {
+      version: 'v4.0.18',
+      date: '23/11/2026',
+      description: 'Destaque principal para a logomarca da Empresa Cliente no Perfil do Aluno com a logomarca da GL PRO FIT reduzida a 1/4 (25%) do tamanho.',
+      highlights: [
+        'Logomarca da Empresa Cliente em Destaque no Perfil do Aluno (Header.tsx & InicioTab.tsx): No perfil do aluno, a logomarca da empresa cliente assume o destaque principal (68px x 189px) enquanto a logomarca da GL PRO FIT é exibida com 1/4 do tamanho (17px x 47.25px)',
+        'Suporte ao Tamanho XS (1/4) na Logomarca Oficial (GLProFitLogo.tsx): Adicionada variante size="xs" (47.25px x 17px) e suporte a style customizado para garantir a proporção exata de 1:4 em relação à logomarca da empresa cliente',
+        'Resolução Automática da Marca da Empresa Cliente para Alunos (studentInviteService.ts & App.tsx): Sincronização automática do vínculo da empresa cliente no perfil do aluno via companyId, linkedStudents e company_student_links'
+      ]
+    },
+    {
+      version: 'v4.0.17',
+      date: '23/11/2026',
+      description: 'Adição de seletor rápido de data, mês/ano e visualização por Semana no Calendário da Agenda, além de ajuste proporcional da logomarca da Empresa Cliente no cabeçalho.',
+      highlights: [
+        'Seletor Rápido de Data, Mês/Ano & Visão Semanal no Calendário (AgendaCalendarioView.tsx): Novo seletor de data ("Ir para data") integrado aos seletores rápidos de Mês/Ano e à nova visualização "Semana" (7 dias), permitindo navegar instantaneamente para qualquer semana ou mês específico',
+        'Logomarca da Empresa Cliente na Mesma Proporção da GL PRO FIT (Header.tsx): Redimensionamento da logomarca da empresa cliente no cabeçalho para h-[68px] e max-w-[189px], igualando a proporção visual da logomarca oficial GL PRO FIT'
+      ]
+    },
+    {
+      version: 'v4.0.16',
+      date: '23/11/2026',
+      description: 'Limpeza visual dos cards "Turmas da Grade" e "Eventos Diversos" na sub-aba Calendário (Agenda), removendo descrições fixas de aulas e eventos.',
+      highlights: [
+        'Cards Limpos no Calendário (AgendaCalendarioView.tsx): Remoção das legendas estáticas "Cross, Spinning, Muay Thai & Pilates" e "Workshops, Aulões & Confras" nos cards "Turmas da Grade" e "Eventos Diversos", exibindo apenas o título do card e a contagem real de aulas/eventos'
+      ]
+    },
+    {
+      version: 'v4.0.15',
+      date: '23/11/2026',
+      description: 'Blindagem da rota server-side de IA, implementação completa dos 7 módulos de Cadastros da Empresa em Configurações, integração integral sem listas fixas e endurecimento das regras do Firestore.',
+      highlights: [
+        'Segurança & Limite na Rota de IA (server.ts, aiDashboardService.ts): Adição de verifyBearerToken em POST /api/ai/dashboard-report com autorização estrita por papel (admin, empresa, gerente, financeiro -> 403 nos demais), limite deslizante de 30 chamadas/hora por UID (HTTP 429) sincronizado em ai_usage/{uid}, limite global de payload reduzido para 1 MB (HTTP 413) e preservação da política Zero-Mock em erros de cota',
+        '7 Módulos de Cadastros da Empresa em Configurações (ConfiguracoesTab.tsx, configuracoes/cadastros/*, cadastrosService.ts, cadastrosValidators.ts, goalProgressService.ts): Nova categoria "Cadastros da Empresa" com Planos (plans), Contratos (contract_templates & student_contracts com prévia lado a lado, validação de variáveis e impressão PDF via window.print() com chrome .no-print), Local (locations com 1 matriz principal por empresa e limite 800 KB/foto), Metas (goals com progresso calculado 100% sobre dados reais), Métodos de Pagamento (payment_methods com chave Pix mascarada), Modalidades (modalities) e Serviços (services), gravados por documento individual (setDoc/onSnapshot) com metadados completos de auditoria e soft-deactivation (sem exclusão física)',
+        'Integrações Globais Sem Listas Fixas (NovoAlunoModal.tsx, EnviarLinkCadastroModal.tsx, CadastroPage.tsx, FichaCompletaAlunoView.tsx, VendasTab.tsx, ComandasTab.tsx, FinanceiroTab.tsx, AgendaGradeView.tsx, FolhaPontoView.tsx, GerencialDashboard.tsx, App.tsx): Planos apenas ativos nos fluxos de matrícula e venda, catálogo dinâmico de serviços na Venda Rápida e PDV, formas de pagamento 100% oriundas de payment_methods (preservando paymentMethodName no histórico), turmas/horários alimentados por modalities/locations, especialidades de professores conectadas a modalities, card "Metas do mês" no Gerencial via goals e exibição de contratos emitidos (student_contracts) na ficha do aluno',
+        'Regras Firestore & Blueprint Atualizados (firestore.rules, firebase-blueprint.json): Cobertura completa de schema, validação estrita de payload e tipos na criação e edição, isolamento por companyId, imutabilidade de student_contracts, bloqueio de delete nas 8 coleções de cadastro e bloqueio total de acesso cliente em ai_usage'
+      ]
+    },
+    {
+      version: 'v4.0.14',
+      date: '23/11/2026',
+      description: 'Aba Configurações exclusiva para perfil da Empresa Cliente por padrão e gestão granular de módulos por aluno condicionada à contratação da empresa.',
+      highlights: [
+        'Aba Configurações Sempre Visível e Estritamente Escopada para Empresa Cliente (userService.ts, LoginPage.tsx, ConfiguracoesTab.tsx, App.tsx, firestore.rules): Garantia padrão da aba Configurações em contas empresa/gerente exibindo exclusivamente o formulário de edição do próprio perfil empresarial (dados cadastrais, contatos, chave PIX, endereço, boas-vindas e logomarca), sem acesso a configurações globais ou administrativas do sistema',
+        'Gestão Individual de Módulos Disponíveis por Aluno (GerenciarModulosAlunoModal.tsx, AlunosTab.tsx, userService.ts, App.tsx): Novo botão "Módulos" em cada aluno na aba Clientes para ativar/restringir os módulos do portal do aluno exclusivamente dentro dos módulos contratados pela respectiva empresa cliente',
+        'Portal do Aluno Dinâmico e Seguro (TopNav.tsx, InicioTab.tsx, FinanceiroTab.tsx, BemEstarTab.tsx, CadastroPage.tsx, EditarUsuarioModal.tsx, firestore.rules, firebase-blueprint.json): Expansão segura da navegação e sincronização em tempo real dos módulos autorizados (Treino do Dia, Agenda, Avaliações Físicas, Bem-Estar, Nutrição e Faturas próprias), com regras Firestore atualizadas e implantadas'
+      ]
+    },
+    {
+      version: 'v4.0.13',
+      date: '23/11/2026',
+      description: 'Correção definitiva da inicialização do servidor de desenvolvimento (Express + Vite) na porta 3000.',
+      highlights: [
+        'Resolução de Porta e Argumentos CLI (server.ts): Leitura explícita de --port/--host e uso garantido da porta 3000 em desenvolvimento (evitando conflito EADDRINUSE quando PORT=8080 já está atribuído ao proxy reverso), preservando o uso dinâmico de PORT em produção',
+        'Desativação Segura de HMR WebSocket Conflitante (server.ts, vite.config.ts): Configuração hmr: false no modo middleware do Vite para eliminar erros de porta 24678 já em uso durante reinicializações do servidor de desenvolvimento'
+      ]
+    },
+    {
+      version: 'v4.0.12',
+      date: '23/11/2026',
+      description: 'Saneamento integral de dados fictícios (Zero-Mock), remoção definitiva da sub-aba "Eventos de Jogos", limpeza de marcas/referências legadas e isolamento multi-tenant completo para logins de Empresas Clientes.',
+      highlights: [
+        'Zero-Mock em Dashboards, Relatórios, CRM & Eventos (GerencialDashboard.tsx, RelatoriosTab.tsx, AgendaEventosView.tsx, CrmAutomacoesView.tsx, CrmPesquisasView.tsx, WhatsappDashboardView.tsx, AnaliseView.tsx): Cálculo 100% real do DRE, Frequência & Evasão, Vendas de Planos & Produtos, Certificados Emitidos, NPS/Automações e correção do contador "1" fantasma no filtro de alunos do Bem-Estar quando não há alunos',
+        'Remoção Total da Sub-aba "Eventos de Jogos" (TopNav.tsx, AgendaTab.tsx, types.ts, tabSettingsService.ts): Exclusão definitiva do módulo e remoção do arquivo AgendaJogosView.tsx em todos os perfis de acesso',
+        'Higiene de Marca & Isolamento Multi-Tenant Estrito (FolhaPontoView.tsx, GoogleTasksView.tsx, AgendaProfessorView.tsx, folhaPontoService.ts, tasksService.ts, treino/*, avaliacoes/*, App.tsx): Remoção dos selos "Sistema de Horas" e referências legadas/VBSport/Administrador Master em sessões de Empresas Clientes, com escopo estrito por companyId/empresaId em Tarefas, Folha de Ponto, listeners, auto-syncs e criação/importação de registros'
+      ]
+    },
+    {
+      version: 'v4.0.11',
+      date: '23/11/2026',
+      description: 'Eliminação integral dos erros de código/permissão no provisionamento de acesso das Empresas Clientes e na abertura dos módulos após o login.',
+      highlights: [
+        'Regras do Firestore Seguras para Listagem & Consultas (firestore.rules): Separação de allow get / allow list nas coleções operacionais, remoção de variável de documento (empresaId) dentro de allow list de empresas_clientes, inclusão de permissions/department/empresaName na auto-atualização segura de perfil de usuário e cobertura de folha_ponto',
+        'Endpoints sem Erros HTTP 503 no Fallback Cliente (server.ts, App.tsx): Respostas /api/empresas/* agora retornam HTTP 200 com fallbackToClient: true quando o Admin SDK local delega ao cliente, eliminando falhas de rede no console e corrigindo a ordem de gravação/exclusão em system_users',
+        'Isolamento Multi-Tenant nos Listeners e Auto-Syncs (App.tsx, userService.ts, securityService.ts): Aplicação do filtro por empresa ativa em workouts e financial_transactions, filtragem por tenant antes de gravações em lote e registro de auditoria no Firestore apenas quando autenticado'
+      ]
+    },
+    {
+      version: 'v4.0.10',
+      date: '23/11/2026',
+      description: 'Correção do erro "Não foi possível configurar o acesso da empresa" ao definir senha da Empresa Cliente e inclusão do campo de senha logo abaixo do E-mail Corporativo também no modal de edição.',
+      highlights: [
+        'Fallback Cliente Resiliente no Provisionamento de Senha (App.tsx, server.ts, firebase.ts): Correção da verificação de resposta do endpoint /api/empresas/:empresaId/set-password para sempre acionar o provisionamento via Firebase Auth secundário no navegador quando o servidor Admin SDK não estiver disponível, preservando a sessão do ADM Master',
+        'Campo de Senha Abaixo do E-mail Corporativo na Criação e Edição (EmpresasClientesTab.tsx): Posicionamento do campo de senha de acesso logo abaixo de E-mail Corporativo nos modais de Nova Empresa Cliente e Editar Contrato de Empresa Cliente, com gerador de senha, alternância de visibilidade e validação inline'
+      ]
+    },
+    {
+      version: 'v4.0.9',
+      date: '23/11/2026',
+      description: 'Criação e vinculação direta de senha de acesso para Empresas Clientes no Firebase Authentication sem depender do envio de e-mail transacional.',
+      highlights: [
+        'Provisionamento Direto de Senha por Empresa Cliente (EmpresasClientesTab.tsx, App.tsx): Novo botão e modal "Definir Senha" nos cards de Empresas Clientes e campo opcional de senha inicial no cadastro, permitindo criar/gerar uma senha vinculada exclusivamente ao perfil da empresa no Firebase Authentication sem encerrar a sessão do ADM Master',
+        'Endpoint Administrativo & Vínculo Multi-Tenant Seguro (server.ts, types.ts): Nova rota POST /api/empresas/:empresaId/set-password e suporte a initialPassword em /api/empresas/provision, com vínculo automático nas coleções users, system_users e empresas_clientes (sem armazenar senha em texto plano no Firestore)'
+      ]
+    },
+    {
+      version: 'v4.0.8',
+      date: '18/11/2026',
+      description: 'Correção da exclusão de Empresa Cliente com remoção em cascata dos alunos vinculados e exibição prévia de aviso explícito ao administrador.',
+      highlights: [
+        'Exclusão em Cascata de Empresa Cliente & Alunos (App.tsx): Ao excluir uma empresa cliente, todos os alunos vinculados (via empresaId, linkedStudents, linkedStudentIds ou company_student_links), vínculos, convites pendentes e acessos associados são removidos do estado local, localStorage e Firestore',
+        'Modal de Confirmação com Aviso Explícito (EmpresasClientesTab.tsx): Ao clicar no botão de exclusão da empresa cliente, é exibido um modal de confirmação informando claramente que todos os alunos vinculados à empresa também serão removidos do sistema, listando a quantidade e prévia dos vínculos afetados'
+      ]
+    },
+    {
+      version: 'v4.0.7',
+      date: '18/11/2026',
+      description: 'Correção do erro "Failed to fetch dynamically imported module" na abertura da aba Clientes (AlunosTab.tsx) e blindagem global de carregamento dinâmico das abas com retentativas e ErrorBoundary.',
+      highlights: [
+        'Carregamento Direto das Abas Principais (App.tsx): Importação estática imediata de InicioTab e AlunosTab, eliminando dependência de requisição dinâmica separada ao acessar Início e Clientes',
+        'Retentativa Automática & Recuperação de Chunks (TabErrorBoundary.tsx, App.tsx): Novo helper lazyWithRetry aplicado às 16 abas sob demanda (até 3 tentativas automáticas com recarregamento único seguro caso o servidor tenha atualizado o bundle) e TabErrorBoundary envolvendo o Suspense para exibir tela amigável de recuperação sem quebrar a aplicação'
+      ]
+    },
+    {
+      version: 'v4.0.6',
+      date: '18/11/2026',
+      description: 'Correção definitiva do falso alerta de conexão ("Não conseguimos carregar os dados agora. Verifique sua conexão.") por meio da separação entre erros de rede e permissão, adição de regras de segurança ausentes no Firestore e retentativas silenciosas na inicialização.',
+      highlights: [
+        'Classificação Inteligente de Erros & Retentativas Silenciosas (firebaseDbService.ts): Implementação de isConnectivityError para impedir que erros isolados de permissão ou chamadas sem usuário autenticado sobrescrevam o status global de conectividade; inicialização deduplicada com até 3 retentativas silenciosas e recuperação automática via evento online',
+        'Cobertura Completa de Coleções & Papéis nas Regras (firestore.rules, firebase-blueprint.json, folhaPontoService.ts): Adição das coleções notifications, student_evaluations, student_diet_plans e partner_school_licenses às regras de segurança e ao blueprint, além da inclusão do papel empresa nos listeners do módulo de Folha de Ponto',
+        'Prevenção de Rejeições Não Tratadas & Reconexão Manual (App.tsx, tabSettingsService.ts, studentService.ts): Captura explícita de rejeições em sincronizações em segundo plano e retorno visual imediato ao clicar em "Tentar Reconectar"'
+      ]
+    },
+    {
+      version: 'v4.0.5',
+      date: '18/11/2026',
+      description: 'Adição do botão de exclusão/remoção de aluno ao lado do botão Ficha na aba Clientes e vinculação real do Painel do Administrador Master na aba Início à aba Empresas Clientes.',
+      highlights: [
+        'Botão Excluir Aluno na Aba Clientes (AlunosTab.tsx, App.tsx): Novo botão "Excluir" posicionado ao lado do botão "Ficha" na listagem de alunos, com confirmação inline segura (Confirmar/Cancelar sem window.confirm), remoção do documento na coleção students do Firestore e limpeza automática dos vínculos em company_student_links e empresasClientes',
+        'Painel do Administrador Master Sincronizado (InicioTab.tsx, App.tsx): Substituição do contador legado "0 escolas parceiras" e do botão "Gerenciar Escolas" pela contagem real das Empresas Clientes cadastradas (ativas e bloqueadas), notificações reais de vencimento e botão "Gerenciar Empresas Clientes" com navegação direta para a aba Empresas Clientes'
+      ]
+    },
+    {
+      version: 'v4.0.4',
+      date: '17/11/2026',
+      description: 'Correção de implantação em produção (Cloud Run): ajustes de compatibilidade ESM/TypeScript nativo do Node.js 22 em server.ts, serviço estático do diretório dist em produção, importação dinâmica de vite apenas em desenvolvimento e atualização do Dockerfile.',
+      highlights: [
+        'Compatibilidade Node.js 22 Strip-Types (server.ts): Separação explícita de importações de tipo (import type { App as AdminApp } e import type { DecodedIdToken }) que causavam SyntaxError ao iniciar com node server.ts em produção',
+        'Roteamento de Produção & Healthcheck (server.ts): Importação dinâmica de vite restrita ao ambiente de desenvolvimento, entrega estática da pasta dist/ com fallback SPA quando NODE_ENV=production, bind em 0.0.0.0 e endpoint GET /api/health',
+        'Container & Dependências (Dockerfile): Atualização das imagens Docker para node:22-alpine com cópia de firebase-applet-config.json para o estágio final de produção'
+      ]
+    },
+    {
+      version: 'v4.0.3',
+      date: '17/11/2026',
+      description: 'Correção do relatório analítico de IA nos Dashboards: eliminação da falha de renderização (.map sobre undefined) e atualização integral da rota server-side com @google/genai (^3.4.0), modelo gemini-4-hydrogen, schema JSON estruturado e tratamento adequado de chave de API.',
+      highlights: [
+        'Integração Server-Side Gemini Atualizada (server.ts, package.json): Upgrade para @google/genai ^3.4.0, uso do modelo gemini-4-hydrogen com header User-Agent: aistudio-build, leitura correta de response.text e schema JSON estruturado compatível com DashboardAiReport',
+        'Prevenção de Crash no Card de IA (DashboardAiReportCard.tsx, aiDashboardService.ts): Validação e normalização estrita via normalizeDashboardAiReport (rejeitando strings/respostas malformadas e garantindo arrays válidos) além de banner amigável de erro com botão de nova tentativa quando a chave de API está ausente ou inválida em Settings > Secrets'
+      ]
+    },
+    {
+      version: 'v4.0.2',
+      date: '17/11/2026',
+      description: 'Aplicação padronizada dos efeitos de destaque do cursor e microinterações em todo o sistema (exclusivamente via CSS em src/index.css, sem alterações em componentes React, lógica, dados ou regras).',
+      highlights: [
+        'Destaque de Cards ao Passar o Mouse (src/index.css): Elementos com rounded-xl, rounded-2xl e rounded-3xl elevam em 3px (translateY(-3px)) com sombra azul suave e borda azul translúcida em curva cubic-bezier(.2, .8, .2, 1)',
+        'Feedback de Ponteiro & Clique: Cursor pointer padronizado em botões, links, abas e seletores; cursor not-allowed em botões/controles desabilitados; resposta tátil ao pressionar botões (scale(0.98)) e transições suaves (180ms–250ms) em controles interativos',
+        'Acessibilidade & Movimento Reduzido: Contorno de foco visível (:focus-visible em #5B8DFF) para navegação por teclado e respeito integral à preferência @media (prefers-reduced-motion: reduce)'
+      ]
+    },
+    {
+      version: 'v4.0.1',
+      date: '17/11/2026',
+      description: 'Padronização rigorosa de módulos liberados por perfil de usuário: ADM Master irrestrito, Empresa Cliente com exatamente 9 módulos padrão e liberação adicional controlada pelo ADM Master, e Sistema Exclusivo do Aluno limitado a Meu Perfil, Treino do Dia e Agenda.',
+      highlights: [
+        'Padrão ADM Master (userService.ts): Mantém acesso irrestrito a todos os módulos, incluindo Empresas Clientes e gerenciamento completo de liberações por unidade',
+        'Padrão Empresa Cliente (userService.ts, server.ts, EmpresasClientesTab.tsx, App.tsx, ConfiguracoesTab.tsx): Libera por padrão apenas os 9 módulos essenciais (Início, Dashboards, Clientes, Professores, CRM, Agenda, Financeiro, Relatórios e Configurações). Módulos extras (WhatsApp, GL Profit Pay, Vendas, Estoque, Comandas, Treino, Bem-Estar, Avaliações Físicas e Nutrição) permanecem bloqueados até liberação expressa do ADM Master, sem vazamento entre permissões correlatas e com sincronização em tempo real',
+        'Delegação Segura na Unidade (NovoUsuarioModal.tsx, EditarUsuarioModal.tsx): Empresas clientes só visualizam e concedem a subusuários os módulos previamente liberados pelo ADM Master para a respectiva empresa',
+        'Sistema Exclusivo do Aluno (TopNav.tsx, InicioTab.tsx, TreinosTab.tsx, TreinoDoDiaView.tsx, AgendaTab.tsx, AgendaCalendarioView.tsx, AgendaGradeView.tsx, LoginPage.tsx, CadastroPage.tsx, App.tsx): Acesso exclusivo e isolado apenas a Meu Perfil (ficha cadastral + 2 atalhos), Treino do Dia (vinculado estritamente ao aluno logado e hidratado via Firestore) e Agenda somente leitura (Calendário e Grade de Turmas, sem faturamento, locações, jogos, eventos ou ações administrativas)'
+      ]
+    },
+    {
+      version: 'v4.0.0',
+      date: '17/11/2026',
+      description: 'Consolidação da Fase 4 em Produção: provisionamento seguro de empresas com e-mail de boas-vindas e reenvio, autenticação única por UID sem falsos alertas, recuperação oficial de senha, botão Google oficial, tratamento silencioso de conexão com retry em segundo plano, upload/renderização dinâmica de logomarca da empresa, vínculo estrito de aluno via convite (role: student), isolamento total ADM Master vs. Empresas/Alunos e blindagem contra auto-desativação.',
+      highlights: [
+        'Provisionamento B2B & E-mail de Boas-Vindas (server.ts, EmpresasClientesTab.tsx, App.tsx): Novo endpoint POST /api/empresas/provision e POST /api/empresas/resend-welcome com Firebase Admin SDK / fallback transacional de link de definição de senha, persistência livre de campos undefined e aviso amigável com botão "Reenviar e-mail"',
+        'Autenticação Unificada por UID & Troca Segura de E-mail (LoginPage.tsx, MinhaContaModal.tsx, Header.tsx): Resolução de perfil pelo UID do Firebase Auth sem falso alerta de alteração de e-mail no login, além de fluxo dedicado de alteração de e-mail com reautenticação em "Alterar E-mail da Conta"',
+        'Recuperação Oficial & Botão Google Padrão (EsqueciSenhaModal.tsx, GoogleAuthModal.tsx, firebase.ts): Envio estrito via sendPasswordResetEmail sem exibir códigos ou senhas em tela/console, mensagem neutra garantida e botão oficial "Continuar com o Google" (40px, #747775, SVG oficial)',
+        'Resiliência de Conexão & Regras Multi-Tenant (firestore.rules, firebaseDbService.ts, App.tsx): Suporte explícito aos papéis empresa e student nas regras, retentativas automáticas silenciosas (1.2s/2.5s/5s) e mensagens amigáveis sem termos técnicos',
+        'Upload de Logomarca & Renderização Dinâmica (imageUpload.ts, Header.tsx, EmpresasClientesTab.tsx, ConfiguracoesTab.tsx): Suporte a PNG/JPG/WEBP até 2MB com otimização em base64 leve, gravação no documento da empresa e exibição dinâmica no cabeçalho com fallback oficial GL PRO FIT',
+        'Cadastro via Link B2B & Portal do Aluno (CadastroPage.tsx, studentInviteService.ts, InicioTab.tsx): Validação de token/companyId na URL, gravação obrigatória de companyId e role: "student" nas coleções de vínculo, acesso restrito ao Portal do Aluno e bloqueio visual/lógico para links inválidos',
+        'Isolamento ADM Master vs. Empresas & Proteção de Status (userService.ts, NovoUsuarioModal.tsx, EditarUsuarioModal.tsx, server.ts): Remoção de atalhos do ADM Master para empresas e alunos, filtragem de usuários por escopo e proteção em interface e backend (HTTP 403) impedindo que uma empresa bloqueie ou altere o próprio status'
+      ]
+    },
     {
       version: 'v2.6.14',
       date: '16/11/2026',

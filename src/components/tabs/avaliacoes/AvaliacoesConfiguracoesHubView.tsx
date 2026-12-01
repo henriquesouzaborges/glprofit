@@ -26,6 +26,10 @@ import {
   Timer
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 export type ConfigSubTab = 
   | 'anamnese'
@@ -114,9 +118,96 @@ export const AvaliacoesConfiguracoesHubView: React.FC<AvaliacoesConfiguracoesHub
   const [sayersFormulaActive, setSayersFormulaActive] = useState(true);
   const [unipodalAsymmetryCutoff, setUnipodalAsymmetryCutoff] = useState('10%');
 
+  const CONFIG_STORAGE_KEY = 'glprofit_avaliacoes_config_global';
+
+  // Carrega e sincroniza configurações com Firestore
+  useEffect(() => {
+    const applyConfig = (cfg: any) => {
+      if (!cfg) return;
+      if (cfg.parqEnabled !== undefined) setParqEnabled(cfg.parqEnabled);
+      if (Array.isArray(cfg.customQuestions)) setCustomQuestions(cfg.customQuestions);
+      if (cfg.defaultProtocol) setDefaultProtocol(cfg.defaultProtocol);
+      if (cfg.densityEquation) setDensityEquation(cfg.densityEquation);
+      if (cfg.adipometerTolerance) setAdipometerTolerance(cfg.adipometerTolerance);
+      if (cfg.bioDeviceType) setBioDeviceType(cfg.bioDeviceType);
+      if (cfg.visceralFatThreshold) setVisceralFatThreshold(cfg.visceralFatThreshold);
+      if (cfg.bmrEquation) setBmrEquation(cfg.bmrEquation);
+      if (cfg.rcqCutoffMale) setRcqCutoffMale(cfg.rcqCutoffMale);
+      if (cfg.rcqCutoffFemale) setRcqCutoffFemale(cfg.rcqCutoffFemale);
+      if (cfg.asymmetryThreshold) setAsymmetryThreshold(cfg.asymmetryThreshold);
+      if (cfg.gridSpacing) setGridSpacing(cfg.gridSpacing);
+      if (cfg.plumbLineColor) setPlumbLineColor(cfg.plumbLineColor);
+      if (cfg.includeWatermark !== undefined) setIncludeWatermark(cfg.includeWatermark);
+      if (cfg.fmsRiskCutoff) setFmsRiskCutoff(cfg.fmsRiskCutoff);
+      if (cfg.wellsTableReference) setWellsTableReference(cfg.wellsTableReference);
+      if (cfg.default1RmFormula) setDefault1RmFormula(cfg.default1RmFormula);
+      if (cfg.dynamometerCutoff) setDynamometerCutoff(cfg.dynamometerCutoff);
+      if (cfg.yoyoProtocolVersion) setYoyoProtocolVersion(cfg.yoyoProtocolVersion);
+      if (cfg.rastDistance) setRastDistance(cfg.rastDistance);
+      if (cfg.tTestCircuitSize) setTTestCircuitSize(cfg.tTestCircuitSize);
+      if (cfg.dropBoxHeight) setDropBoxHeight(cfg.dropBoxHeight);
+      if (cfg.sayersFormulaActive !== undefined) setSayersFormulaActive(cfg.sayersFormulaActive);
+      if (cfg.unipodalAsymmetryCutoff) setUnipodalAsymmetryCutoff(cfg.unipodalAsymmetryCutoff);
+    };
+
+    try {
+      const saved = localStorage.getItem(CONFIG_STORAGE_KEY);
+      if (saved) applyConfig(JSON.parse(saved));
+    } catch {}
+
+    const unsub = subscribeAssessmentSubRecord('avaliacoes_config', 'company_global', applyConfig, {
+      localStorageKey: CONFIG_STORAGE_KEY
+    });
+    return () => unsub();
+  }, []);
+
+  const persistAllConfig = (overrides?: Partial<{
+    parqEnabled: boolean;
+    customQuestions: Array<{ id: string; question: string; category: string; type: string }>;
+  }>) => {
+    const payload = {
+      parqEnabled: overrides?.parqEnabled ?? parqEnabled,
+      customQuestions: overrides?.customQuestions ?? customQuestions,
+      defaultProtocol,
+      densityEquation,
+      adipometerTolerance,
+      bioDeviceType,
+      visceralFatThreshold,
+      bmrEquation,
+      rcqCutoffMale,
+      rcqCutoffFemale,
+      asymmetryThreshold,
+      gridSpacing,
+      plumbLineColor,
+      includeWatermark,
+      fmsRiskCutoff,
+      wellsTableReference,
+      default1RmFormula,
+      dynamometerCutoff,
+      yoyoProtocolVersion,
+      rastDistance,
+      tTestCircuitSize,
+      dropBoxHeight,
+      sayersFormulaActive,
+      unipodalAsymmetryCutoff,
+      updatedAt: new Date().toISOString()
+    };
+    void saveAssessmentSubRecord('avaliacoes_config', 'company_global', payload, {
+      localStorageKey: CONFIG_STORAGE_KEY
+    });
+    if (onSave) onSave(payload);
+  };
+
   // Feedback de salvamento
-  const triggerSaveNotification = (tabName: string) => {
-    setSaveSuccessMessage(`Configurações de "${tabName}" salvas com sucesso no sistema da academia!`);
+  const triggerSaveNotification = (
+    tabName: string,
+    overrides?: Partial<{
+      parqEnabled: boolean;
+      customQuestions: Array<{ id: string; question: string; category: string; type: string }>;
+    }>
+  ) => {
+    persistAllConfig(overrides);
+    setSaveSuccessMessage(`Configurações de "${tabName}" salvas no banco de dados da academia!`);
     setTimeout(() => setSaveSuccessMessage(null), 3500);
   };
 
@@ -128,14 +219,16 @@ export const AvaliacoesConfiguracoesHubView: React.FC<AvaliacoesConfiguracoesHub
       category: newQuestionCategory,
       type: newQuestionType
     };
-    setCustomQuestions(prev => [...prev, newQ]);
+    const updated = [...customQuestions, newQ];
+    setCustomQuestions(updated);
     setNewQuestionText('');
-    triggerSaveNotification('Anamnese');
+    triggerSaveNotification('Anamnese', { customQuestions: updated });
   };
 
   const handleRemoveQuestion = (id: string) => {
-    setCustomQuestions(prev => prev.filter(q => q.id !== id));
-    triggerSaveNotification('Anamnese');
+    const updated = customQuestions.filter(q => q.id !== id);
+    setCustomQuestions(updated);
+    triggerSaveNotification('Anamnese', { customQuestions: updated });
   };
 
   return (

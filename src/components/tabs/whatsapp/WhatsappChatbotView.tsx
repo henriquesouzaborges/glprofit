@@ -26,12 +26,13 @@ export const WhatsappChatbotView: React.FC<WhatsappChatbotViewProps> = ({
   onToggleFlow
 }) => {
   const [activeTab, setActiveTab] = useState<'fluxos' | 'ia_prompt' | 'simulador'>('simulador');
+  const [savedNotice, setSavedNotice] = useState(false);
 
   // Interactive Bot Simulator State
   const [simMessages, setSimMessages] = useState<{ sender: 'user' | 'bot'; text: string; time: string }[]>([
     {
       sender: 'bot',
-      text: '👋 Olá! Seja muito bem-vindo à *VB SPORT Academia & Centro Esportivo*!\n\nComo posso te ajudar hoje? Digite o número da opção desejada:\n\n1️⃣ Conhecer Planos e Valores\n2️⃣ Agendar Aula Experimental Grátis\n3️⃣ Financeiro & 2ª Via PIX\n4️⃣ Falar com a Recepção / Consultor',
+      text: '👋 Olá! Seja muito bem-vindo ao *Atendimento GL PRO FIT*!\n\nComo posso te ajudar hoje? Digite o número da opção desejada:\n\n1️⃣ Conhecer Planos e Valores\n2️⃣ Agendar Aula Experimental Grátis\n3️⃣ Financeiro & 2ª Via PIX\n4️⃣ Falar com a Recepção / Consultor',
       time: '12:00'
     }
   ]);
@@ -39,7 +40,7 @@ export const WhatsappChatbotView: React.FC<WhatsappChatbotViewProps> = ({
 
   // AI Knowledge Settings
   const [aiPrompt, setAiPrompt] = useState(
-    'Você é a assistente virtual oficial da VB SPORT. Seu tom é motivador, esportivo, prestativo e profissional. Você conhece todas as modalidades da academia: Musculação com equipamentos de ponta, CrossFit / Box Funcional, Spinning, Natação e Beach Tennis. Nosso principal plano é o Plano Anual Black VIP por R$ 119,90/mês com acesso total. Sempre encoraje o lead a fazer uma aula experimental gratuita e informe que o estacionamento é gratuito.'
+    'Você é a assistente virtual oficial da academia. Seu tom é motivador, esportivo, prestativo e profissional. Você conhece todas as modalidades da unidade e incentiva o lead a conhecer os planos disponíveis e agendar uma visita.'
   );
 
   const handleSendSimulator = (e?: React.FormEvent) => {
@@ -59,15 +60,15 @@ export const WhatsappChatbotView: React.FC<WhatsappChatbotViewProps> = ({
       const lower = userText.toLowerCase();
 
       if (userText === '1' || lower.includes('plano') || lower.includes('preço') || lower.includes('valor')) {
-        botReply = '⭐ *Planos Oficiais VB SPORT*:\n\n1. *Plano Anual Black VIP*: R$ 119,90/mês (Musculação + CrossFit + Spinning + Natação + Acesso Total Livre)\n2. *Plano Semestral Fit*: R$ 139,90/mês\n3. *Plano Mensal Livre*: R$ 169,90/mês\n\nTodos os planos incluem o aplicativo exclusivo VB SPORT com ficha de treino digital!\n\nDeseja agendar sua aula experimental grátis para hoje? Digite 2!';
+        botReply = '⭐ *Planos Disponíveis*:\n\nConsulte nossos planos ativos cadastrados no sistema ou informe qual modalidade você procura!\n\nDeseja agendar uma aula experimental grátis? Digite 2!';
       } else if (userText === '2' || lower.includes('experimental') || lower.includes('agendar') || lower.includes('conhecer')) {
-        botReply = '🎉 Maravilha! Na VB SPORT você tem direito a 1 aula experimental gratuita em qualquer modalidade (CrossFit, Musculação, Pilates, Spinning ou Beach Tennis)!\n\nQual dia e período fica melhor para você? (Manhã, Tarde ou Noite)?';
+        botReply = '🎉 Maravilha! Podemos agendar sua aula experimental gratuita na modalidade de sua preferência!\n\nQual dia e período fica melhor para você? (Manhã, Tarde ou Noite)?';
       } else if (userText === '3' || lower.includes('pix') || lower.includes('boleto') || lower.includes('pagar') || lower.includes('financeiro')) {
         botReply = '💳 *Autoatendimento Financeiro GL PRO FIT*:\n\nNossa chave PIX oficial é: *financeiro@glprofit.com.br*\n\nOu acesse sua fatura segura com cartão recorrente no *GL Profit Pay*: https://pay.glprofit.com.br/aluno\n\nAssim que o pagamento é identificado, seu plano é regularizado em menos de 1 minuto!';
       } else if (userText === '4' || lower.includes('atendente') || lower.includes('humano') || lower.includes('falar')) {
         botReply = 'Transferindo você imediatamente para um de nossos atendentes humanos na recepção... ⏳\n\nTempo médio de espera: menos de 2 minutos. Um consultor já irá te responder aqui no chat!';
       } else {
-        botReply = `🤖 *VB SPORT IA*: Entendi sua dúvida sobre "${userText}"! Estamos abertos de Seg a Sex das 06h às 23h e Sábados das 08h às 18h. Se desejar saber sobre nossos planos, digite 1. Para agendar aula experimental gratuita, digite 2!`;
+        botReply = `🤖 *Assistente IA*: Entendi sua dúvida sobre "${userText}"! Para saber sobre nossos planos, digite 1. Para agendar aula experimental gratuita, digite 2!`;
       }
 
       setSimMessages(prev => [...prev, { sender: 'bot', text: botReply, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }]);
@@ -78,7 +79,7 @@ export const WhatsappChatbotView: React.FC<WhatsappChatbotViewProps> = ({
     setSimMessages([
       {
         sender: 'bot',
-        text: '👋 Olá! Seja muito bem-vindo à *VB SPORT Academia & Centro Esportivo*!\n\nComo posso te ajudar hoje? Digite o número da opção desejada:\n\n1️⃣ Conhecer Planos e Valores\n2️⃣ Agendar Aula Experimental Grátis\n3️⃣ Financeiro & 2ª Via PIX\n4️⃣ Falar com a Recepção / Consultor',
+        text: '👋 Olá! Seja muito bem-vindo ao *Atendimento GL PRO FIT*!\n\nComo posso te ajudar hoje? Digite o número da opção desejada:\n\n1️⃣ Conhecer Planos e Valores\n2️⃣ Agendar Aula Experimental Grátis\n3️⃣ Financeiro & 2ª Via PIX\n4️⃣ Falar com a Recepção / Consultor',
         time: '12:00'
       }
     ]);
@@ -90,7 +91,7 @@ export const WhatsappChatbotView: React.FC<WhatsappChatbotViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
         <div>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <span>Chatbot & Inteligência Artificial (VB SPORT IA)</span>
+            <span>Chatbot & Inteligência Artificial</span>
             <span className="text-xs font-semibold px-2 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 flex items-center gap-1">
               <Sparkles className="h-3 w-3" /> IA Híbrida Ativa
             </span>
@@ -139,11 +140,11 @@ export const WhatsappChatbotView: React.FC<WhatsappChatbotViewProps> = ({
               <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <div className="h-8 w-8 rounded-full bg-emerald-600 flex items-center justify-center font-bold text-xs text-white">
-                    VB
+                    GL
                   </div>
                   <div>
-                    <h4 className="text-xs font-bold leading-none">VB SPORT Atendimento</h4>
-                    <span className="text-[10px] text-emerald-400">online (Robô IA)</span>
+                    <h4 className="text-xs font-bold leading-none">Atendimento WhatsApp</h4>
+                    <span className="text-[10px] text-emerald-400">simulador de fluxo</span>
                   </div>
                 </div>
 
@@ -234,7 +235,7 @@ export const WhatsappChatbotView: React.FC<WhatsappChatbotViewProps> = ({
                 Testador de Automação em Tempo Real
               </h4>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Use este simulador para testar como seus clientes e leads são recebidos pelo WhatsApp. O robô responde automaticamente comandos numéricos do menu (1 a 4) ou perguntas abertas usando a inteligência artificial treinada da <strong>VB SPORT</strong>.
+                Use este simulador para testar como seus clientes e leads são recebidos pelo WhatsApp. O robô responde automaticamente comandos numéricos do menu (1 a 4) ou perguntas abertas usando a inteligência artificial da <strong>unidade</strong>.
               </p>
 
               <div className="space-y-2 pt-2 border-t border-slate-100 text-xs">
@@ -250,7 +251,7 @@ export const WhatsappChatbotView: React.FC<WhatsappChatbotViewProps> = ({
 
               <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                <span>O robô está ativo e conectado no WhatsApp Oficial: <strong>+55 (11) 98765-4321</strong></span>
+                <span>Simulador ativo para validação de fluxos da unidade</span>
               </div>
             </div>
           </div>
@@ -307,7 +308,7 @@ export const WhatsappChatbotView: React.FC<WhatsappChatbotViewProps> = ({
           <div>
             <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-purple-600" />
-              Base de Conhecimento da IA (VB SPORT GPT)
+              Base de Conhecimento da IA
             </h4>
             <p className="text-xs text-slate-500 mt-0.5">
               Personalize como o robô com IA deve se comportar ao atender alunos e leads no WhatsApp.
@@ -328,10 +329,13 @@ export const WhatsappChatbotView: React.FC<WhatsappChatbotViewProps> = ({
 
           <div className="flex items-center justify-between pt-2 border-t border-slate-100">
             <span className="text-xs text-emerald-700 font-semibold flex items-center gap-1">
-              <CheckCircle2 className="h-4 w-4" /> Dados sincronizados com o catálogo de planos da VB SPORT
+              <CheckCircle2 className="h-4 w-4" /> {savedNotice ? 'Configurações salvas com sucesso!' : 'Dados sincronizados com o catálogo de planos da unidade'}
             </span>
             <button
-              onClick={() => alert("Configurações da Inteligência Artificial salvas com sucesso!")}
+              onClick={() => {
+                setSavedNotice(true);
+                setTimeout(() => setSavedNotice(false), 3000);
+              }}
               className="rounded-lg bg-purple-700 hover:bg-purple-600 text-white px-4 py-2 text-xs font-bold transition-colors"
             >
               Salvar Configurações da IA

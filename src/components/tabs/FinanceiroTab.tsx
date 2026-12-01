@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   CircleDollarSign, 
   ArrowDownRight, 
@@ -21,7 +21,9 @@ import {
   FinanceiroSubTab,
   PayRecurringCharge,
   PaymentLink,
-  Plan 
+  Plan,
+  CompanyPaymentMethod,
+  CompanyService
 } from '../../types';
 import { formatCurrency, formatDate, sendWhatsAppMessage } from '../../utils';
 import { GlProfitPayTab } from './VbSportPayTab';
@@ -42,9 +44,16 @@ interface FinanceiroTabProps {
   onRetryRecurring?: (id: string) => void;
   onCreatePaymentLink?: (link: PaymentLink) => void;
   plans?: Plan[];
+  companyServices?: CompanyService[];
+  companyId?: string;
+  actorId?: string;
+  onSaveService?: (service: CompanyService) => Promise<void> | void;
+  onDeleteService?: (serviceId: string) => Promise<void> | void;
+  paymentMethods?: CompanyPaymentMethod[];
   onAddPlan?: (plan: Plan) => void;
   onUpdatePlan?: (plan: Plan) => void;
   onDeletePlan?: (id: string) => void;
+  isStudentMode?: boolean;
 }
 
 export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
@@ -61,38 +70,93 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
   onRetryRecurring,
   onCreatePaymentLink,
   plans,
+  companyServices = [],
+  companyId,
+  actorId,
+  onSaveService,
+  onDeleteService,
+  paymentMethods = [],
   onAddPlan,
   onUpdatePlan,
-  onDeletePlan
+  onDeletePlan,
+  isStudentMode = false
 }) => {
   const [showNewTxModal, setShowNewTxModal] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterMethod, setFilterMethod] = useState<string>('todos');
+
+  const activePaymentMethods = useMemo(
+    () =>
+      [...paymentMethods]
+        .filter((pm) => pm.ativo !== false)
+        .sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0)),
+    [paymentMethods]
+  );
 
   // Modal State
   const [newType, setNewType] = useState<'receita' | 'despesa'>('receita');
   const [newDesc, setNewDesc] = useState('');
   const [newAmount, setNewAmount] = useState('');
   const [newCategory, setNewCategory] = useState('Mensalidade');
-  const [newMethod, setNewMethod] = useState<PaymentMethod>('pix');
+  const [selectedPaymentMethodId, setSelectedPaymentMethodId] = useState<string>(
+    activePaymentMethods[0]?.id || ''
+  );
 
-  const totalReceitas = transactions
+  useEffect(() => {
+    if (!selectedPaymentMethodId || !activePaymentMethods.some((pm) => pm.id === selectedPaymentMethodId)) {
+      setSelectedPaymentMethodId(activePaymentMethods[0]?.id || '');
+    }
+  }, [activePaymentMethods, selectedPaymentMethodId]);
+
+  const selectedMethodObj =
+    activePaymentMethods.find((pm) => pm.id === selectedPaymentMethodId) || activePaymentMethods[0];
+
+  const activeStudentProfile = isStudentMode ? students[0] : undefined;
+  const scopedTransactions = isStudentMode
+    ? transactions.filter(t => {
+        if (!activeStudentProfile) return false;
+        const matchesId = t.studentId && t.studentId === activeStudentProfile.id;
+        const matchesUser = t.studentUserId && activeStudentProfile.registeredUserId && t.studentUserId === activeStudentProfile.registeredUserId;
+        const matchesName =
+          t.studentName &&
+          activeStudentProfile.name &&
+          t.studentName.trim().toLowerCase() === activeStudentProfile.name.trim().toLowerCase();
+        return t.type === 'receita' && Boolean(matchesId || matchesUser || matchesName);
+      })
+    : transactions;
+
+  const effectiveSubTab: FinanceiroSubTab = isStudentMode ? 'receber' : (activeSubTab as FinanceiroSubTab);
+
+  const totalReceitas = scopedTransactions
     .filter(t => t.type === 'receita' && t.status === 'pago')
     .reduce((sum, t) => sum + t.amount, 0);
 
-  const totalDespesas = transactions
+  const totalDespesas = scopedTransactions
     .filter(t => t.type === 'despesa' && t.status === 'pago')
     .reduce((sum, t) => sum + t.amount, 0);
 
-  const totalPendenteReceber = transactions
+  const totalPendenteReceber = scopedTransactions
     .filter(t => t.type === 'receita' && (t.status === 'pendente' || t.status === 'vencido'))
     .reduce((sum, t) => sum + t.amount, 0);
 
   const saldoLiquido = totalReceitas - totalDespesas;
 
+  const filterMethodOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    paymentMethods.forEach((pm) => {
+      if (pm.tipo) map.set(pm.tipo, pm.nome);
+    });
+    scopedTransactions.forEach((tx) => {
+      if (tx.paymentMethod && !map.has(tx.paymentMethod)) {
+        map.set(tx.paymentMethod, tx.paymentMethodName || tx.paymentMethod.toUpperCase().replace('_', ' '));
+      }
+    });
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
+  }, [paymentMethods, scopedTransactions]);
+
   const handleSaveTransaction = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newDesc || !newAmount) return;
+    if (!newDesc || !newAmount || !selectedMethodObj) return;
 
     const tx: FinancialTransaction = {
       id: `tx-${Date.now()}`,
@@ -100,7 +164,9 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
       category: newCategory,
       description: newDesc,
       amount: parseFloat(newAmount),
-      paymentMethod: newMethod,
+      paymentMethod: selectedMethodObj.tipo as PaymentMethod,
+      paymentMethodId: selectedMethodObj.id,
+      paymentMethodName: selectedMethodObj.nome,
       date: new Date().toISOString().slice(0, 10),
       status: 'pago'
     };
@@ -111,28 +177,29 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
     setNewAmount('');
   };
 
-  const filteredTransactions = transactions.filter(t => {
+  const filteredTransactions = scopedTransactions.filter(t => {
     const matchesSearch = t.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
       t.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (t.studentName && t.studentName.toLowerCase().includes(searchTerm.toLowerCase()));
 
     const matchesMethod = filterMethod === 'todos' || t.paymentMethod === filterMethod;
 
-    if (activeSubTab === 'extrato') return matchesSearch && matchesMethod;
-    if (activeSubTab === 'receber') return matchesSearch && matchesMethod && t.type === 'receita';
-    if (activeSubTab === 'pagar') return matchesSearch && matchesMethod && t.type === 'despesa';
+    if (effectiveSubTab === 'extrato') return matchesSearch && matchesMethod;
+    if (effectiveSubTab === 'receber') return matchesSearch && matchesMethod && t.type === 'receita';
+    if (effectiveSubTab === 'pagar') return matchesSearch && matchesMethod && t.type === 'despesa';
     return true;
   });
 
   return (
     <div className="space-y-6">
-      {activeSubTab === 'gl_profit_pay' ? (
+      {effectiveSubTab === 'gl_profit_pay' ? (
         <div key="gl_profit_pay" className="animate-subtab-fade-in">
           <GlProfitPayTab
             recurringCharges={recurringCharges}
             paymentLinks={paymentLinks}
             students={students}
             plans={plans}
+            companyId={companyId}
             onCancelRecurring={onCancelRecurring}
             onRetryRecurring={onRetryRecurring}
             onCreatePaymentLink={onCreatePaymentLink}
@@ -140,10 +207,15 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
             onAddRecurringCharge={onAddRecurringCharge}
           />
         </div>
-      ) : activeSubTab === 'planos_servicos' ? (
+      ) : effectiveSubTab === 'planos_servicos' ? (
         <div key="planos_servicos" className="animate-subtab-fade-in">
           <PlanosServicosView
             plans={plans}
+            companyServices={companyServices}
+            companyId={companyId}
+            actorId={actorId}
+            onSaveService={onSaveService}
+            onDeleteService={onDeleteService}
             onAddPlan={onAddPlan}
             onUpdatePlan={onUpdatePlan}
             onDeletePlan={onDeletePlan}
@@ -157,87 +229,103 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
               <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
                 <CircleDollarSign className="h-5 w-5 text-blue-600" />
                 <span>
-                  {activeSubTab === 'receber' && 'Contas a Receber & Inadimplência'}
-                  {activeSubTab === 'pagar' && 'Contas a Pagar'}
-                  {activeSubTab === 'dre' && 'DRE Gerencial'}
-                  {activeSubTab === 'extrato' && 'Extrato Financeiro Completo'}
+                  {isStudentMode
+                    ? 'Minhas Faturas & Pagamentos'
+                    : (
+                      <>
+                        {effectiveSubTab === 'receber' && 'Contas a Receber & Inadimplência'}
+                        {effectiveSubTab === 'pagar' && 'Contas a Pagar'}
+                        {effectiveSubTab === 'dre' && 'DRE Gerencial'}
+                        {effectiveSubTab === 'extrato' && 'Extrato Financeiro Completo'}
+                      </>
+                    )}
                 </span>
               </h1>
               <p className="text-xs sm:text-sm text-slate-500">
-                Controle de fluxo de caixa, liquidação de faturas, despesas operacionais e demonstrativo de resultados
+                {isStudentMode
+                  ? 'Acompanhe o histórico das suas mensalidades liquidadas e faturas em aberto'
+                  : 'Controle de fluxo de caixa, liquidação de faturas, despesas operacionais e demonstrativo de resultados'}
               </p>
             </div>
 
-            <button
-              onClick={() => setShowNewTxModal(true)}
-              className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700 transition-colors shadow-xs shrink-0 self-start sm:self-auto cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Nova Movimentação</span>
-            </button>
+            {!isStudentMode && (
+              <button
+                onClick={() => setShowNewTxModal(true)}
+                className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700 transition-colors shadow-xs shrink-0 self-start sm:self-auto cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Nova Movimentação</span>
+              </button>
+            )}
           </div>
 
           {/* Summary Financial Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className={`grid grid-cols-1 ${isStudentMode ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-4'} gap-4`}>
             {/* Entradas / Receitas */}
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="flex items-center justify-between">
             <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              Receitas Realizadas
+              {isStudentMode ? 'Pagamentos Realizados' : 'Receitas Realizadas'}
             </span>
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
               <ArrowUpRight className="h-4 w-4" />
             </div>
           </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">
+          <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
             {formatCurrency(totalReceitas)}
           </div>
-          <div className="mt-1 text-xs text-slate-400">Mensalidades + PDV Loja</div>
+          <div className="mt-1 text-xs text-slate-400">
+            {isStudentMode ? 'Total quitado em suas mensalidades' : 'Mensalidades + PDV Loja'}
+          </div>
         </div>
 
         {/* Saídas / Despesas */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              Despesas Pagas
-            </span>
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
-              <ArrowDownRight className="h-4 w-4" />
+        {!isStudentMode && (
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
+                Despesas Pagas
+              </span>
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
+                <ArrowDownRight className="h-4 w-4" />
+              </div>
             </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+              {formatCurrency(totalDespesas)}
+            </div>
+            <div className="mt-1 text-xs text-slate-400">Manutenções, Energia e Custos</div>
           </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">
-            {formatCurrency(totalDespesas)}
-          </div>
-          <div className="mt-1 text-xs text-slate-400">Manutenções, Energia e Custos</div>
-        </div>
+        )}
 
         {/* Saldo Líquido Operacional */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              Saldo Líquido
-            </span>
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-              <CircleDollarSign className="h-4 w-4" />
+        {!isStudentMode && (
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
+                Saldo Líquido
+              </span>
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                <CircleDollarSign className="h-4 w-4" />
+              </div>
             </div>
+            <div className={`mt-2 text-2xl font-bold font-mono tabular-nums ${saldoLiquido >= 0 ? 'text-blue-600' : 'text-rose-600'}`}>
+              {formatCurrency(saldoLiquido)}
+            </div>
+            <div className="mt-1 text-xs text-slate-400">Disponível em contas e caixa</div>
           </div>
-          <div className={`mt-2 text-2xl font-bold ${saldoLiquido >= 0 ? 'text-blue-600' : 'text-rose-600'}`}>
-            {formatCurrency(saldoLiquido)}
-          </div>
-          <div className="mt-1 text-xs text-slate-400">Disponível em contas e caixa</div>
-        </div>
+        )}
 
         {/* Inadimplência / A Receber */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
-              A Receber / Vencidos
+              {isStudentMode ? 'Em Aberto / A Pagar' : 'A Receber / Vencidos'}
             </span>
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
               <Clock className="h-4 w-4" />
             </div>
           </div>
-          <div className="mt-2 text-2xl font-bold text-amber-700">
+          <div className="mt-2 text-2xl font-bold text-amber-700 font-mono tabular-nums">
             {formatCurrency(totalPendenteReceber)}
           </div>
           <div className="mt-1 text-xs text-slate-400">Faturas aguardando liquidação</div>
@@ -245,9 +333,9 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
       </div>
 
       {/* Sub-tab Content with Smooth Transition */}
-      <div key={activeSubTab} className="animate-subtab-fade-in space-y-6">
+      <div key={effectiveSubTab} className="animate-subtab-fade-in space-y-6">
         {/* DRE View (100% calculado a partir de transações reais no Firestore) */}
-        {activeSubTab === 'dre' ? (() => {
+        {effectiveSubTab === 'dre' ? (() => {
           const paidTxs = transactions.filter(t => t.status === 'pago');
           const paidRevenues = paidTxs.filter(t => t.type === 'receita');
           const paidExpenses = paidTxs.filter(t => t.type === 'despesa');
@@ -359,11 +447,11 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
                 className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-xs focus:outline-hidden"
               >
                 <option value="todos">Todos os Métodos</option>
-                <option value="pix">PIX</option>
-                <option value="cartao_credito">Cartão de Crédito</option>
-                <option value="cartao_debito">Cartão de Débito</option>
-                <option value="dinheiro">Dinheiro</option>
-                <option value="boleto">Boleto Bancário</option>
+                {filterMethodOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -403,7 +491,7 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
                             {tx.paymentMethod.includes('cartao') && <CreditCard className="h-3 w-3 text-blue-600" />}
                             {tx.paymentMethod === 'dinheiro' && <Banknote className="h-3 w-3 text-slate-700" />}
                             {tx.paymentMethod === 'boleto' && <Receipt className="h-3 w-3 text-amber-600" />}
-                            {tx.paymentMethod.toUpperCase().replace('_', ' ')}
+                            {tx.paymentMethodName || tx.paymentMethod.toUpperCase().replace('_', ' ')}
                           </span>
                         </td>
                         <td className="py-3 px-4">
@@ -432,7 +520,11 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {tx.status !== 'pago' ? (
+                          {isStudentMode ? (
+                            <span className="text-[11px] text-slate-400">
+                              {tx.status === 'pago' ? 'Quitado' : 'Aguardando pagamento'}
+                            </span>
+                          ) : tx.status !== 'pago' ? (
                             <div className="flex items-center justify-end gap-1.5">
                               <button
                                 onClick={() => onSettlePayment(tx.id)}
@@ -550,17 +642,23 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Forma de Pagamento
                   </label>
-                  <select
-                    value={newMethod}
-                    onChange={(e) => setNewMethod(e.target.value as PaymentMethod)}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-hidden"
-                  >
-                    <option value="pix">PIX</option>
-                    <option value="cartao_credito">Cartão de Crédito</option>
-                    <option value="cartao_debito">Cartão de Débito</option>
-                    <option value="dinheiro">Dinheiro</option>
-                    <option value="boleto">Boleto</option>
-                  </select>
+                  {activePaymentMethods.length === 0 ? (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
+                      Cadastre métodos em Configurações &gt; Cadastros da Empresa.
+                    </div>
+                  ) : (
+                    <select
+                      value={selectedPaymentMethodId}
+                      onChange={(e) => setSelectedPaymentMethodId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-hidden"
+                    >
+                      {activePaymentMethods.map((pm) => (
+                        <option key={pm.id} value={pm.id}>
+                          {pm.nome}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
 
@@ -602,7 +700,8 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 transition-colors shadow-xs"
+                  disabled={!selectedMethodObj}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs cursor-pointer"
                 >
                   Confirmar Lançamento
                 </button>

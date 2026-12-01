@@ -7,6 +7,7 @@ import {
   Share2, 
   Calendar, 
   MessageCircle, 
+  User,
   CircleDollarSign, 
   Dumbbell, 
   HeartPulse, 
@@ -36,8 +37,7 @@ import {
   ArrowUpRight, 
   Receipt, 
   CreditCard, 
-  Trophy, 
-  Sparkles, 
+  Sparkles,  
   DollarSign, 
   Briefcase, 
   HeartHandshake, 
@@ -61,7 +61,7 @@ import {
   EmpresasClientesSubTab,
   SystemUser 
 } from '../types';
-import { hasTabPermission } from '../services/userService';
+import { hasTabPermission, isStudentRole } from '../services/userService';
 
 export interface TopNavProps {
   currentTab: TabType;
@@ -199,7 +199,6 @@ export const TopNav: React.FC<TopNavProps> = ({
     { id: 'calendario', label: 'Calendário', icon: Calendar },
     { id: 'grade', label: 'Grade de Turmas', icon: Dumbbell },
     { id: 'locacoes', label: 'Locações', icon: DollarSign },
-    { id: 'jogos', label: 'Eventos de Jogos', icon: Trophy },
     { id: 'eventos', label: 'Eventos Diversos', icon: Sparkles },
   ];
 
@@ -226,18 +225,33 @@ export const TopNav: React.FC<TopNavProps> = ({
     { id: 'whatsapp', label: 'WhatsApp Robô', icon: MessageCircle },
   ];
 
+  const isStudent = isStudentRole(currentUser?.role);
+  const canAccessPay = hasTabPermission('pay', currentUser);
+  const filteredFinanceiroSubTabs = canAccessPay
+    ? financeiroSubTabs
+    : financeiroSubTabs.filter(sub => sub.id !== 'gl_profit_pay');
+  const filteredAgendaSubTabs = isStudent
+    ? agendaSubTabs.filter(sub => sub.id === 'calendario' || sub.id === 'grade')
+    : agendaSubTabs;
+  const filteredBemEstarSubTabs = isStudent
+    ? bemEstarSubTabs.filter(sub => sub.id === 'checkin' || sub.id === 'analise')
+    : bemEstarSubTabs;
+  const filteredAvaliacoesSubTabs = isStudent
+    ? avaliacoesSubTabs.filter(sub => sub.id === 'avaliacoes')
+    : avaliacoesSubTabs;
+
   // Mapeamento dos grupos de sub-abas por aba
   const groups: Partial<Record<TabType, { subs: any[]; current: string; onChange?: (id: any) => void }>> = {
     dashboards: { subs: dashboardSubTabs, current: dashboardSubTab, onChange: onDashboardSubTabChange },
     professores: { subs: professoresSubTabs, current: professoresSubTab, onChange: onProfessoresSubTabChange },
     crm: { subs: crmSubTabs, current: crmSubTab, onChange: onCrmSubTabChange },
-    agenda: { subs: agendaSubTabs, current: agendaSubTab, onChange: onAgendaSubTabChange },
+    agenda: { subs: filteredAgendaSubTabs, current: agendaSubTab, onChange: onAgendaSubTabChange },
     whatsapp: { subs: whatsappSubTabs, current: whatsappSubTab, onChange: onWhatsappSubTabChange },
-    financeiro: { subs: financeiroSubTabs, current: financeiroSubTab, onChange: onFinanceiroSubTabChange },
-    pay: { subs: financeiroSubTabs, current: 'gl_profit_pay', onChange: onFinanceiroSubTabChange },
-    treino: { subs: treinoSubTabs, current: treinoSubTab, onChange: onTreinoSubTabChange },
-    bem_estar: { subs: bemEstarSubTabs, current: bemEstarSubTab, onChange: onBemEstarSubTabChange },
-    avaliacoes: { subs: avaliacoesSubTabs, current: avaliacoesSubTab, onChange: onAvaliacoesSubTabChange },
+    financeiro: { subs: isStudent ? [] : filteredFinanceiroSubTabs, current: financeiroSubTab, onChange: onFinanceiroSubTabChange },
+    pay: { subs: filteredFinanceiroSubTabs, current: 'gl_profit_pay', onChange: onFinanceiroSubTabChange },
+    treino: { subs: isStudent ? [] : treinoSubTabs, current: treinoSubTab, onChange: onTreinoSubTabChange },
+    bem_estar: { subs: filteredBemEstarSubTabs, current: bemEstarSubTab, onChange: onBemEstarSubTabChange },
+    avaliacoes: { subs: filteredAvaliacoesSubTabs, current: avaliacoesSubTab, onChange: onAvaliacoesSubTabChange },
     nutricao: { subs: nutricaoSubTabs, current: nutricaoSubTab, onChange: onNutricaoSubTabChange },
     empresas_clientes: { subs: empresasClientesSubTabs, current: empresasClientesSubTab, onChange: onEmpresasClientesSubTabChange }
   };
@@ -250,25 +264,35 @@ export const TopNav: React.FC<TopNavProps> = ({
     hasChevron: boolean; 
     badge?: string | null;
     badgeColor?: 'red' | 'yellow' | 'green' | 'blue';
-  }[] = [
-    { id: 'inicio', label: 'Início', icon: Home, hasChevron: false },
-    { id: 'dashboards', label: 'Dashboards', icon: TrendingUp, hasChevron: true },
-    { id: 'clientes', label: 'Clientes', icon: Users, hasChevron: false },
-    { id: 'professores', label: 'Professores', icon: GraduationCap, hasChevron: true },
-    { id: 'crm', label: 'CRM', icon: Share2, hasChevron: true, badge: leadsCount && leadsCount > 0 ? `${leadsCount} leads` : null, badgeColor: 'blue' },
-    { id: 'agenda', label: 'Agenda', icon: Calendar, hasChevron: true, badge: 'Hoje', badgeColor: 'green' },
-    { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle, hasChevron: true, badge: 'Em breve', badgeColor: 'yellow' },
-    { id: 'financeiro', label: 'Financeiro', icon: CircleDollarSign, hasChevron: true, badge: overdueCount > 0 ? `${overdueCount}` : null, badgeColor: 'red' },
-    { id: 'treino', label: 'Treino', icon: Dumbbell, hasChevron: true },
-    { id: 'bem_estar', label: 'Bem-Estar', icon: HeartPulse, hasChevron: true },
-    { id: 'avaliacoes', label: 'Avaliações Físicas', icon: ClipboardCheck, hasChevron: true },
-    { id: 'estoque', label: 'Estoque', icon: Package, hasChevron: false },
-    { id: 'comandas', label: 'Lanchonete', icon: Coffee, hasChevron: false, badge: 'Aberta', badgeColor: 'green' },
-    { id: 'nutricao', label: 'Nutrição', icon: Salad, hasChevron: true, badge: 'Em breve', badgeColor: 'yellow' },
-    { id: 'relatorios', label: 'Relatórios', icon: FileText, hasChevron: false },
-    { id: 'empresas_clientes', label: 'Empresas Clientes', icon: Building2, hasChevron: true },
-    { id: 'configuracoes', label: 'Configurações', icon: Settings, hasChevron: false }
-  ];
+  }[] = isStudent
+    ? [
+        { id: 'inicio', label: 'Meu Perfil', icon: User, hasChevron: false },
+        { id: 'treino', label: 'Treino do Dia', icon: Dumbbell, hasChevron: false },
+        { id: 'agenda', label: 'Agenda', icon: Calendar, hasChevron: true, badge: 'Hoje', badgeColor: 'green' },
+        { id: 'avaliacoes', label: 'Avaliações Físicas', icon: ClipboardCheck, hasChevron: true },
+        { id: 'bem_estar', label: 'Bem-Estar', icon: HeartPulse, hasChevron: true },
+        { id: 'nutricao', label: 'Nutrição', icon: Salad, hasChevron: true },
+        { id: 'financeiro', label: 'Financeiro', icon: CircleDollarSign, hasChevron: false }
+      ]
+    : [
+        { id: 'inicio', label: 'Início', icon: Home, hasChevron: false },
+        { id: 'dashboards', label: 'Dashboards', icon: TrendingUp, hasChevron: true },
+        { id: 'clientes', label: 'Clientes', icon: Users, hasChevron: false },
+        { id: 'professores', label: 'Professores', icon: GraduationCap, hasChevron: true },
+        { id: 'crm', label: 'CRM', icon: Share2, hasChevron: true, badge: leadsCount && leadsCount > 0 ? `${leadsCount} leads` : null, badgeColor: 'blue' },
+        { id: 'agenda', label: 'Agenda', icon: Calendar, hasChevron: true, badge: 'Hoje', badgeColor: 'green' },
+        { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle, hasChevron: true, badge: 'Em breve', badgeColor: 'yellow' },
+        { id: 'financeiro', label: 'Financeiro', icon: CircleDollarSign, hasChevron: true, badge: overdueCount > 0 ? `${overdueCount}` : null, badgeColor: 'red' },
+        { id: 'treino', label: 'Treino', icon: Dumbbell, hasChevron: true },
+        { id: 'bem_estar', label: 'Bem-Estar', icon: HeartPulse, hasChevron: true },
+        { id: 'avaliacoes', label: 'Avaliações Físicas', icon: ClipboardCheck, hasChevron: true },
+        { id: 'estoque', label: 'Estoque', icon: Package, hasChevron: false },
+        { id: 'comandas', label: 'Lanchonete', icon: Coffee, hasChevron: false, badge: 'Aberta', badgeColor: 'green' },
+        { id: 'nutricao', label: 'Nutrição', icon: Salad, hasChevron: true, badge: 'Em breve', badgeColor: 'yellow' },
+        { id: 'relatorios', label: 'Relatórios', icon: FileText, hasChevron: false },
+        { id: 'empresas_clientes', label: 'Empresas Clientes', icon: Building2, hasChevron: true },
+        { id: 'configuracoes', label: 'Configurações', icon: Settings, hasChevron: false }
+      ];
 
   // Filtra itens com base nas permissões de usuário (RBAC)
   const visibleItems = items.filter(item => hasTabPermission(item.id, currentUser));
@@ -299,7 +323,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   return (
     <nav 
       aria-label="Navegação Principal" 
-      className="sticky top-14 sm:top-16 z-20 w-full bg-white border-b border-slate-200 shadow-2xs select-none"
+      className="no-print sticky top-14 sm:top-16 z-20 w-full bg-white border-b border-slate-200 shadow-2xs select-none"
     >
       {/* LINHA 1: Pílulas das Abas Principais com Rolagem Horizontal Suave */}
       <div className="flex items-center justify-between px-3 sm:px-5 gap-3 h-12">

@@ -26,8 +26,9 @@ import {
   FileText,
   FileSpreadsheet
 } from 'lucide-react';
-import { WorkoutPlan, Student, ExerciseItem, WorkoutSplit, TreinoSubTab, SystemUser } from '../../types';
+import { WorkoutPlan, Student, ExerciseItem, WorkoutSplit, TreinoSubTab, SystemUser, ExerciseLoadLog, PhysicalAssessmentData } from '../../types';
 import { formatDate } from '../../utils';
+import { isStudentRole } from '../../services/userService';
 import { WorkoutEditorModal } from './treino/WorkoutEditorModal';
 import { ExerciseCatalogModal } from './treino/ExerciseCatalogModal';
 import { WorkoutShareModal } from './treino/WorkoutShareModal';
@@ -38,25 +39,35 @@ import { ControleCargaTab } from './treino/ControleCargaTab';
 import { AvaliacoesFisicasTab } from './treino/AvaliacoesFisicasTab';
 import { WorkoutTemplatesView } from './treino/WorkoutTemplatesView';
 import { PlanoTreinoView } from './treino/PlanoTreinoView';
-import { WORKOUT_TEMPLATES, EXERCISE_CATALOG, INITIAL_LOAD_LOGS, INITIAL_PHYSICAL_TESTS } from './treino/exerciseDatabase';
+import { INITIAL_PHYSICAL_TESTS } from './treino/exerciseDatabase';
 import { TreinoPdfReportModal } from './treino/TreinoPdfReportModal';
 
 interface TreinosTabProps {
   workouts?: WorkoutPlan[];
   students?: Student[];
+  loadLogs?: ExerciseLoadLog[];
+  onRecordLoadLogs?: (logs: ExerciseLoadLog[]) => void;
   onAddWorkout: (workout: WorkoutPlan) => void;
   subTab?: TreinoSubTab;
   onSubTabChange?: (subTab: TreinoSubTab) => void;
   currentUser?: SystemUser | null;
+  assessments?: PhysicalAssessmentData[];
+  onSaveAssessment?: (assessment: PhysicalAssessmentData) => void;
+  onDeleteAssessment?: (id: string) => void;
 }
 
 export const TreinosTab: React.FC<TreinosTabProps> = ({
   workouts = [],
   students = [],
+  loadLogs = [],
+  onRecordLoadLogs,
   onAddWorkout,
   subTab,
   onSubTabChange,
-  currentUser
+  currentUser,
+  assessments,
+  onSaveAssessment,
+  onDeleteAssessment
 }) => {
   const [localSubTab, setLocalSubTab] = useState<TreinoSubTab>('prescricao');
   const currentSubTab = subTab || localSubTab;
@@ -86,6 +97,41 @@ export const TreinosTab: React.FC<TreinosTabProps> = ({
   const [showCatalogModal, setShowCatalogModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
+
+  const isStudent = isStudentRole(currentUser?.role);
+  const cleanUserEmail = (currentUser?.email || '').trim().toLowerCase();
+  const myStudent = isStudent
+    ? students.find(
+        s =>
+          (currentUser?.id && s.registeredUserId === currentUser.id) ||
+          (cleanUserEmail && s.email?.trim().toLowerCase() === cleanUserEmail)
+      ) || null
+    : null;
+
+  const studentOwnWorkouts = isStudent
+    ? workouts.filter(
+        w =>
+          (currentUser?.id && w.studentUserId === currentUser.id) ||
+          (myStudent && w.studentId === myStudent.id) ||
+          (cleanUserEmail && w.studentEmail?.trim().toLowerCase() === cleanUserEmail) ||
+          (currentUser?.name && w.studentName?.trim().toLowerCase() === currentUser.name.trim().toLowerCase())
+      )
+    : workouts;
+
+  if (isStudent) {
+    return (
+      <div className="space-y-6">
+        <TreinoDoDiaView
+          isStudentMode={true}
+          workout={studentOwnWorkouts[0] || null}
+          students={myStudent ? [myStudent] : []}
+          workouts={studentOwnWorkouts}
+          currentUser={currentUser}
+          onCompleteWorkoutLogs={onRecordLoadLogs}
+        />
+      </div>
+    );
+  }
 
   const activeStudent: Student | null = students.find(s => s.id === selectedStudentId) || students[0] || null;
 
@@ -517,7 +563,7 @@ export const TreinosTab: React.FC<TreinosTabProps> = ({
 
       {/* TAB 2: CATÁLOGO DE EXERCÍCIOS (+1.400) */}
       {currentSubTab === 'catalogo_exercicios' && (
-        <ExerciseCatalogView />
+        <ExerciseCatalogView companyId={currentUser?.companyId || currentUser?.empresaId} />
       )}
 
       {/* TAB 3: MODELOS & TEMPLATES PRONTOS (PADRÕES & PERSONALIZADOS) */}
@@ -531,6 +577,8 @@ export const TreinosTab: React.FC<TreinosTabProps> = ({
           workout={selectedWorkout}
           students={students}
           workouts={workouts}
+          currentUser={currentUser}
+          onCompleteWorkoutLogs={onRecordLoadLogs}
           onSelectWorkout={(w) => setSelectedWorkout(w)}
           onOpenPrescriptionModal={(s) => {
             if (s) {
@@ -559,6 +607,10 @@ export const TreinosTab: React.FC<TreinosTabProps> = ({
         <ControleCargaTab 
           students={students} 
           workouts={workouts}
+          loadLogs={loadLogs}
+          onRecordLoadLogs={onRecordLoadLogs}
+          onNavigateToTreinoDoDia={() => handleSubTabChange('treino_do_dia')}
+          currentUser={currentUser}
           selectedStudentId={selectedStudentId}
           onSelectStudentId={(id) => setSelectedStudentId(id)}
           onExportPdf={() => setShowPdfModal(true)}
@@ -572,6 +624,10 @@ export const TreinosTab: React.FC<TreinosTabProps> = ({
           selectedStudentId={selectedStudentId}
           onSelectStudentId={(id) => setSelectedStudentId(id)}
           onExportPdf={() => setShowPdfModal(true)}
+          currentUser={currentUser}
+          assessments={assessments}
+          onSaveAssessment={onSaveAssessment}
+          onDeleteAssessment={onDeleteAssessment}
         />
       )}
       </div>
@@ -586,6 +642,7 @@ export const TreinosTab: React.FC<TreinosTabProps> = ({
         onSave={handleSaveWorkout}
         students={students}
         initialWorkout={editingWorkout}
+        currentUser={currentUser}
       />
 
       {/* Exercise Catalog Modal */}
@@ -640,8 +697,16 @@ export const TreinosTab: React.FC<TreinosTabProps> = ({
           student={activeStudent}
           workout={selectedWorkout}
           workouts={workouts}
-          selectedExerciseName="Supino Reto com Barra Olímpica"
-          exerciseLogs={INITIAL_LOAD_LOGS[selectedStudentId] || INITIAL_LOAD_LOGS['std-1'] || []}
+          selectedExerciseName={
+            (workouts.find(w => w.studentId === activeStudent.id)?.splits?.[0]?.exercises?.[0]?.name) || ''
+          }
+          exerciseLogs={loadLogs.filter(
+            l =>
+              l.studentId === activeStudent.id &&
+              !(l as any).isBaseline &&
+              !String(l.id || '').startsWith('prescribed-base-') &&
+              Number(l.weightKg) > 0
+          )}
           physicalTests={(INITIAL_PHYSICAL_TESTS || []).filter(t => t.studentId === selectedStudentId)}
         />
       )}

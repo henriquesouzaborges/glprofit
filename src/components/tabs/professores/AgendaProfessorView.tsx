@@ -37,6 +37,15 @@ import {
 import { getStoredTasks, GoogleTask } from '../../../services/tasksService';
 import { SystemUser } from '../../../types';
 import { dispatchPushNotification } from '../../../services/notificationService';
+import { isMasterAdminUser, getCompanyStaffUsers, getStaffRoleLabel } from '../../../services/userService';
+import { where } from 'firebase/firestore';
+import {
+  auth,
+  saveDocToFirestore,
+  deleteDocFromFirestore,
+  subscribeToFirestoreCollection,
+  sanitizeForFirestore
+} from '../../../services/firebaseDbService';
 
 export interface UserPersonalCommitment {
   id: string;
@@ -49,69 +58,38 @@ export interface UserPersonalCommitment {
   location?: string;
   notes?: string;
   completed?: boolean;
+  companyId?: string;
 }
 
 const COMMITMENTS_STORAGE_KEY = 'vbsport_user_agenda_commitments';
 
-const INITIAL_COMMITMENTS: UserPersonalCommitment[] = [
-  {
-    id: 'com-1',
-    teacherId: 'prof-1', // Rodrigo
-    title: 'Avaliação Biomecânica & Bioimpedância • Aluno Lucas Mendes',
-    date: '2026-09-30',
-    startTime: '11:00',
-    endTime: '12:00',
-    type: 'avaliacao',
-    location: 'Sala de Fisiologia e Avaliação',
-    notes: 'Avaliação postural 3D e teste de 1RM no supino reto.'
-  },
-  {
-    id: 'com-2',
-    teacherId: 'prof-2', // Carlos
-    title: 'Reunião de Alinhamento com Pais • Categoria Sub-11',
-    date: '2026-10-02',
-    startTime: '17:00',
-    endTime: '18:00',
-    type: 'reuniao',
-    location: 'Auditório Ville Blanche',
-    notes: 'Apresentação do calendário de jogos do mês de Outubro.'
-  },
-  {
-    id: 'com-3',
-    teacherId: 'prof-3', // Juliana
-    title: 'Plantão Técnico & Atendimento Box Funcional',
-    date: '2026-09-30',
-    startTime: '16:00',
-    endTime: '18:00',
-    type: 'plantao',
-    location: 'Box CrossFit Arena',
-    notes: 'Orientação de iniciantes e demonstração de técnicas de LPO.'
-  },
-  {
-    id: 'com-4',
-    teacherId: 'prof-4', // Gianluca
-    title: 'Reunião Geral de Coordenação Pedagógica e Esportiva',
-    date: '2026-10-01',
-    startTime: '09:00',
-    endTime: '10:30',
-    type: 'reuniao',
-    location: 'Sala da Diretoria',
-    notes: 'Definição das escalas e eventos de final de ano.'
-  }
-];
+const INITIAL_COMMITMENTS: UserPersonalCommitment[] = [];
 
-function getStoredCommitments(): UserPersonalCommitment[] {
+function getStoredCommitments(companyId?: string): UserPersonalCommitment[] {
   try {
     const saved = localStorage.getItem(COMMITMENTS_STORAGE_KEY);
-    return saved ? JSON.parse(saved) : INITIAL_COMMITMENTS;
+    const parsed: UserPersonalCommitment[] = saved ? JSON.parse(saved) : INITIAL_COMMITMENTS;
+    if (!Array.isArray(parsed)) return INITIAL_COMMITMENTS;
+    if (!companyId) return parsed;
+    return parsed.filter(c => c.companyId === companyId);
   } catch {
     return INITIAL_COMMITMENTS;
   }
 }
 
-function saveStoredCommitments(items: UserPersonalCommitment[]): void {
+function saveStoredCommitments(items: UserPersonalCommitment[], companyId?: string): void {
   try {
-    localStorage.setItem(COMMITMENTS_STORAGE_KEY, JSON.stringify(items));
+    if (!companyId) {
+      localStorage.setItem(COMMITMENTS_STORAGE_KEY, JSON.stringify(items));
+      return;
+    }
+    const saved = localStorage.getItem(COMMITMENTS_STORAGE_KEY);
+    const existingAll: UserPersonalCommitment[] = saved ? JSON.parse(saved) : [];
+    const otherTenants = Array.isArray(existingAll)
+      ? existingAll.filter(c => c.companyId !== companyId)
+      : [];
+    const stamped = items.map(c => ({ ...c, companyId }));
+    localStorage.setItem(COMMITMENTS_STORAGE_KEY, JSON.stringify([...otherTenants, ...stamped]));
   } catch (e) {
     console.error('Error saving commitments:', e);
   }
@@ -142,8 +120,45 @@ export interface AgendaItem {
 }
 
 export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ currentUser }) => {
-  // Teachers list
-  const teachers = useMemo(() => getFolhaTeachers(), []);
+  const isMaster = isMasterAdminUser(currentUser);
+  const callerCompanyId = useMemo(
+    () => (isMaster ? '' : (currentUser?.companyId || currentUser?.empresaId || '')),
+    [isMaster, currentUser?.companyId, currentUser?.empresaId]
+  );
+
+  const buildTeamMembersList = useMemo(() => {
+    return () => {
+      const activeFolha = getFolhaTeachers(callerCompanyId || undefined).filter(t => t.active !== false);
+      const merged: TeacherProfile[] = [...activeFolha];
+      const staff = getCompanyStaffUsers(currentUser, { includeInactive: false });
+      staff.forEach(u => {
+        const cleanEmail = (u.email || '').trim().toLowerCase();
+        const exists = merged.some(
+          t =>
+            t.id === u.id ||
+            (cleanEmail && (t.email || '').trim().toLowerCase() === cleanEmail)
+        );
+        if (!exists) {
+          merged.push({
+            id: u.id,
+            name: u.name,
+            email: cleanEmail,
+            role: u.role === 'treinador' ? 'teacher' : 'coordinator',
+            hourlyRate: 0,
+            phone: u.phone,
+            department: getStaffRoleLabel(u.role, u.department),
+            avatar: u.avatar,
+            companyId: u.companyId || u.empresaId || callerCompanyId || undefined,
+            active: true
+          });
+        }
+      });
+      return merged;
+    };
+  }, [callerCompanyId, currentUser]);
+
+  // Teachers / Team list (isolated by tenant)
+  const [teachers, setTeachers] = useState<TeacherProfile[]>(() => buildTeamMembersList());
 
   // Selected teacher
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>(() => {
@@ -151,7 +166,7 @@ export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ curren
       const match = teachers.find(t => t.email.toLowerCase() === currentUser.email.toLowerCase());
       if (match) return match.id;
     }
-    return teachers[0]?.id || 'prof-1';
+    return teachers[0]?.id || currentUser?.id || '';
   });
 
   // Calendar Date Navigation (Year / Month)
@@ -170,11 +185,61 @@ export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ curren
   // Type Filters
   const [filterType, setFilterType] = useState<'all' | 'turma' | 'evento' | 'tarefa' | 'compromisso'>('all');
 
-  // Data Sources
-  const [turmas] = useState<ProfTurma[]>(() => getFolhaTurmas());
-  const [eventos] = useState<ProfEventAvulso[]>(() => getFolhaEventos());
-  const [tasks] = useState<GoogleTask[]>(() => getStoredTasks());
-  const [commitments, setCommitments] = useState<UserPersonalCommitment[]>(() => getStoredCommitments());
+  // Data Sources (isolated by tenant)
+  const [turmas, setTurmas] = useState<ProfTurma[]>(() => getFolhaTurmas(callerCompanyId || undefined));
+  const [eventos, setEventos] = useState<ProfEventAvulso[]>(() => getFolhaEventos(callerCompanyId || undefined));
+  const [tasks, setTasks] = useState<GoogleTask[]>(() => getStoredTasks(callerCompanyId || undefined));
+  const [commitments, setCommitments] = useState<UserPersonalCommitment[]>(() => getStoredCommitments(callerCompanyId || undefined));
+
+  useEffect(() => {
+    const refreshSources = () => {
+      const nextTeachers = buildTeamMembersList();
+      setTeachers(nextTeachers);
+      setTurmas(getFolhaTurmas(callerCompanyId || undefined));
+      setEventos(getFolhaEventos(callerCompanyId || undefined));
+      setTasks(getStoredTasks(callerCompanyId || undefined));
+      setCommitments(getStoredCommitments(callerCompanyId || undefined));
+      setSelectedTeacherId(prev => {
+        if (prev && nextTeachers.some(t => t.id === prev)) return prev;
+        if (currentUser?.email) {
+          const match = nextTeachers.find(t => t.email.toLowerCase() === currentUser.email.toLowerCase());
+          if (match) return match.id;
+        }
+        return nextTeachers[0]?.id || currentUser?.id || '';
+      });
+    };
+    refreshSources();
+    window.addEventListener('glprofit_folha_updated', refreshSources);
+    window.addEventListener('glprofit_system_users_updated', refreshSources);
+    window.addEventListener('glprofit_tasks_updated', refreshSources);
+    return () => {
+      window.removeEventListener('glprofit_folha_updated', refreshSources);
+      window.removeEventListener('glprofit_system_users_updated', refreshSources);
+      window.removeEventListener('glprofit_tasks_updated', refreshSources);
+    };
+  }, [callerCompanyId, currentUser?.email, currentUser?.id, buildTeamMembersList]);
+
+  useEffect(() => {
+    if (!auth?.currentUser) return;
+    if (!isMaster && !callerCompanyId) return;
+    const constraints = !isMaster && callerCompanyId
+      ? [where('companyId', '==', callerCompanyId)]
+      : undefined;
+    const unsub = subscribeToFirestoreCollection<UserPersonalCommitment>(
+      'professor_commitments',
+      (remote) => {
+        const scoped = isMaster
+          ? (remote || [])
+          : (remote || []).filter(c => !c.companyId || c.companyId === callerCompanyId);
+        setCommitments(scoped);
+        saveStoredCommitments(scoped, callerCompanyId || undefined);
+      },
+      undefined,
+      undefined,
+      constraints
+    );
+    return () => unsub();
+  }, [isMaster, callerCompanyId]);
 
   // Modal State for New Commitment
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
@@ -184,7 +249,7 @@ export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ curren
     startTime: '10:00',
     endTime: '11:00',
     type: 'plantao' as UserPersonalCommitment['type'],
-    location: 'Salão Principal Musculação',
+    location: 'Salão Principal',
     notes: ''
   });
 
@@ -201,12 +266,12 @@ export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ curren
 
   const selectedTeacher = useMemo(() => {
     return teachers.find(t => t.id === selectedTeacherId) || teachers[0] || {
-      id: currentUser?.id || 'prof-admin',
-      name: currentUser?.name || 'Gianluca Marinho',
-      email: currentUser?.email || 'gianluca@glprofit.com.br',
+      id: currentUser?.id || 'gestao-unidade',
+      name: currentUser?.name || 'Gestão da Unidade',
+      email: currentUser?.email || '',
       role: 'coordinator' as const,
       avatar: currentUser?.avatar || '',
-      department: 'Direção Geral'
+      department: currentUser?.empresaName || 'Unidade'
     };
   }, [teachers, selectedTeacherId, currentUser]);
 
@@ -430,12 +495,16 @@ export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ curren
     const newCom: UserPersonalCommitment = {
       id: `com-${Date.now()}`,
       teacherId: selectedTeacherId,
+      companyId: callerCompanyId || 'matriz-gl-pro-fit',
       ...modalFormData
     };
 
     const next = [newCom, ...commitments];
     setCommitments(next);
-    saveStoredCommitments(next);
+    saveStoredCommitments(next, callerCompanyId || undefined);
+    if (auth?.currentUser) {
+      saveDocToFirestore('professor_commitments', sanitizeForFirestore(newCom)).catch(() => {});
+    }
     setIsNewModalOpen(false);
     showToast(`Compromisso agendado para ${selectedTeacher.name}!`);
     dispatchPushNotification({
@@ -454,7 +523,7 @@ export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ curren
       startTime: '10:00',
       endTime: '11:00',
       type: 'plantao',
-      location: 'Salão Principal Musculação',
+      location: 'Salão Principal',
       notes: ''
     });
   };
@@ -463,9 +532,20 @@ export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ curren
   const handleDeleteCommitment = (id: string, title: string) => {
     if (confirm(`Deseja remover o agendamento "${title}"?`)) {
       const realId = id.replace('com-', '');
+      const idsToDelete = new Set<string>();
+      commitments.forEach(c => {
+        if (c.id === realId || c.id === id) idsToDelete.add(c.id);
+      });
+      if (idsToDelete.size === 0) idsToDelete.add(id);
+
       const next = commitments.filter(c => c.id !== realId && c.id !== id);
       setCommitments(next);
-      saveStoredCommitments(next);
+      saveStoredCommitments(next, callerCompanyId || undefined);
+      if (auth?.currentUser) {
+        idsToDelete.forEach(docId => {
+          deleteDocFromFirestore('professor_commitments', docId).catch(() => {});
+        });
+      }
       setInspectingItem(null);
       showToast('Compromisso cancelado da agenda.');
     }
@@ -504,7 +584,7 @@ export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ curren
                   Agenda de {selectedTeacher.name}
                 </h2>
                 <span className="text-xs font-bold bg-blue-100 text-blue-800 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                  {selectedTeacher.role === 'coordinator' ? 'Coordenador Geral' : 'Professor VB Sport'}
+                  {selectedTeacher.role === 'coordinator' ? (isMaster ? 'Direção' : 'Gestão / Coordenação') : 'Professor'}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -516,15 +596,19 @@ export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ curren
           <div className="flex flex-wrap items-center gap-3">
             {/* Teacher Switcher */}
             <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-              <span className="text-slate-400 font-semibold">Professor:</span>
+              <span className="text-slate-400 font-semibold">Profissional:</span>
               <select
                 value={selectedTeacherId}
                 onChange={(e) => setSelectedTeacherId(e.target.value)}
                 className="font-bold text-slate-800 bg-transparent focus:outline-hidden cursor-pointer"
               >
-                {teachers.map(t => (
-                  <option key={t.id} value={t.id}>{t.name} ({t.department || 'Treinador'})</option>
-                ))}
+                {teachers.length === 0 ? (
+                  <option value={selectedTeacher.id}>{selectedTeacher.name}</option>
+                ) : (
+                  teachers.map(t => (
+                    <option key={t.id} value={t.id}>{t.name} ({t.department || 'Treinador'})</option>
+                  ))
+                )}
               </select>
             </div>
 
@@ -547,7 +631,7 @@ export const AgendaProfessorView: React.FC<AgendaProfessorViewProps> = ({ curren
           </div>
 
           <div className="p-3.5 rounded-xl bg-purple-50/60 border border-purple-200/70">
-            <span className="text-[10px] font-black uppercase tracking-wider text-purple-700 block">Eventos / Jogos</span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-purple-700 block">Eventos</span>
             <span className="text-lg font-black text-purple-950 block mt-0.5">{monthStats.totalEventos} eventos</span>
           </div>
 

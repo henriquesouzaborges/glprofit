@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
   BarChart3, 
   TrendingUp, 
@@ -12,48 +12,77 @@ import {
   AlertCircle,
   Download
 } from 'lucide-react';
-import { Student, FinancialTransaction } from '../../../types';
+import { Student, FinancialTransaction, ClassSession, CompanyGoal, CompanyLocation } from '../../../types';
 import { formatCurrency } from '../../../utils';
+import { computeGoalProgress, GOAL_INDICATOR_LABELS } from '../../../services/goalProgressService';
 
 interface GerencialDashboardProps {
   students?: Student[];
   transactions?: FinancialTransaction[];
+  classes?: ClassSession[];
+  goals?: CompanyGoal[];
+  locations?: CompanyLocation[];
   onNavigateToTab?: (tab: string) => void;
 }
 
 export const GerencialDashboard: React.FC<GerencialDashboardProps> = ({ 
   students = [], 
   transactions = [], 
+  classes = [],
+  goals = [],
+  locations = [],
   onNavigateToTab 
 }) => {
   const [period, setPeriod] = useState<'mes' | 'trimestre' | 'ano'>('mes');
 
-  const grossRevenue = transactions
-    .filter(t => t.type === 'receita' && t.status === 'pago')
-    .reduce((acc, t) => acc + (t.amount || 0), 0);
-  const totalExpenses = transactions
-    .filter(t => t.type === 'despesa' && t.status === 'pago')
-    .reduce((acc, t) => acc + (t.amount || 0), 0);
-  const deductions = grossRevenue * 0.03;
+  const activeGoals = useMemo(
+    () => goals.filter((g) => g.ativo !== false),
+    [goals]
+  );
+
+  const locationNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    locations.forEach((loc) => {
+      map[loc.id] = loc.nome;
+    });
+    return map;
+  }, [locations]);
+
+  const paidRevenues = transactions.filter(t => t.type === 'receita' && t.status === 'pago');
+  const paidExpenses = transactions.filter(t => t.type === 'despesa' && t.status === 'pago');
+
+  const isProductRevenue = (t: FinancialTransaction) =>
+    t.category === 'venda_produtos' ||
+    /lanchonete|comanda|produto|pdv|loja|consumo/i.test(`${t.category || ''} ${t.description || ''}`);
+
+  const isDeductionExpense = (t: FinancialTransaction) =>
+    /imposto|taxa|dedu|gateway|profit pay|cart[aã]o|iss|pis|cofins/i.test(`${t.category || ''} ${t.description || ''}`);
+
+  const grossRevenue = paidRevenues.reduce((acc, t) => acc + (t.amount || 0), 0);
+  const productsRevenue = paidRevenues.filter(isProductRevenue).reduce((acc, t) => acc + (t.amount || 0), 0);
+  const plansRevenue = grossRevenue - productsRevenue;
+
+  const totalExpenses = paidExpenses.reduce((acc, t) => acc + (t.amount || 0), 0);
+  const deductions = paidExpenses.filter(isDeductionExpense).reduce((acc, t) => acc + (t.amount || 0), 0);
+  const operatingExpenses = totalExpenses - deductions;
+
   const netRevenue = grossRevenue - deductions;
-  const ebitda = grossRevenue - totalExpenses;
+  const ebitda = netRevenue - operatingExpenses;
   const ebitdaMargin = grossRevenue > 0 ? ((ebitda / grossRevenue) * 100).toFixed(1) : '0.0';
   const activeStudents = students.filter(s => s.status === 'ativo').length;
   const hasData = grossRevenue > 0 || totalExpenses > 0 || activeStudents > 0;
 
-  const dreLines = [
-    { label: '(+) Receita Bruta de Planos e Mensalidades', value: grossRevenue * 0.9, type: 'pos', percent: '90.0%' },
-    { label: '(+) Receita de Lanchonete, Comandas e Produtos', value: grossRevenue * 0.1, type: 'pos', percent: '10.0%' },
-    { label: '(=) RECEITA OPERACIONAL BRUTA', value: grossRevenue, type: 'total', percent: '100.0%' },
-    { label: '(-) Deduções, Impostos e Taxas GL Profit Pay (3%)', value: -deductions, type: 'neg', percent: '-3.0%' },
-    { label: '(=) RECEITA OPERACIONAL LÍQUIDA', value: netRevenue, type: 'subtotal', percent: '97.0%' },
-    { label: '(-) Custos e Despesas Operacionais Totais', value: -totalExpenses, type: 'neg', percent: grossRevenue > 0 ? `-${((totalExpenses / grossRevenue) * 100).toFixed(1)}%` : '0%' },
-    { label: '(=) RESULTADO LÍQUIDO OPERACIONAL (EBITDA)', value: ebitda, type: 'final', percent: `${ebitdaMargin}%` }
-  ];
+  const fmtPct = (value: number) =>
+    grossRevenue > 0 ? `${((value / grossRevenue) * 100).toFixed(1)}%` : '0.0%';
 
-  const goals = [
-    { name: 'Meta de Alunos Ativos', current: activeStudents, target: 250, percent: Math.min(100, (activeStudents / 250) * 100), color: 'bg-blue-700' },
-    { name: 'Faturamento Bruto Mensal', current: grossRevenue, target: 65000, percent: Math.min(100, (grossRevenue / 65000) * 100), color: 'bg-emerald-600', isCurrency: true }
+  const dreLines = [
+    { label: '(+) Receita Bruta de Planos e Mensalidades', value: plansRevenue, type: 'pos', percent: fmtPct(plansRevenue) },
+    { label: '(+) Receita de Lanchonete, Comandas e Produtos', value: productsRevenue, type: 'pos', percent: fmtPct(productsRevenue) },
+    { label: '(=) RECEITA OPERACIONAL BRUTA', value: grossRevenue, type: 'total', percent: fmtPct(grossRevenue) },
+    { label: '(-) Deduções, Impostos e Taxas GL Profit Pay', value: -deductions, type: 'neg', percent: deductions > 0 ? `-${fmtPct(deductions)}` : '0.0%' },
+    { label: '(=) RECEITA OPERACIONAL LÍQUIDA', value: netRevenue, type: 'subtotal', percent: fmtPct(netRevenue) },
+    { label: '(-) Custos e Despesas Operacionais Totais', value: -operatingExpenses, type: 'neg', percent: operatingExpenses > 0 ? `-${fmtPct(operatingExpenses)}` : '0.0%' },
+    { label: '(=) RESULTADO LÍQUIDO OPERACIONAL (EBITDA)', value: ebitda, type: 'final', percent: `${ebitdaMargin}%` }
   ];
 
   return (
@@ -84,7 +113,7 @@ export const GerencialDashboard: React.FC<GerencialDashboardProps> = ({
           </select>
 
           <button
-            onClick={() => alert("DRE Gerencial exportado para PDF!")}
+            onClick={() => window.print?.()}
             className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-xs cursor-pointer"
           >
             <Download className="h-3.5 w-3.5 text-slate-500" />
@@ -160,6 +189,107 @@ export const GerencialDashboard: React.FC<GerencialDashboardProps> = ({
             <span>Contas pagas no período</span>
           </div>
         </div>
+      </div>
+
+      {/* Metas do mês (coleção goals) */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="p-1.5 rounded-lg bg-blue-50 text-blue-700">
+              <Target className="h-4 w-4" />
+            </span>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Metas do mês</h3>
+              <p className="text-[11px] text-slate-500">
+                Acompanhamento em tempo real calculado sobre receitas, alunos e frequência
+              </p>
+            </div>
+          </div>
+          {onNavigateToTab && (
+            <button
+              type="button"
+              onClick={() => onNavigateToTab('configuracoes')}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors cursor-pointer self-start sm:self-auto"
+            >
+              <span>Gerenciar Metas</span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {activeGoals.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-5 text-center text-xs text-slate-500">
+            Nenhuma meta ativa cadastrada. Defina objetivos em{' '}
+            <strong>Configurações &gt; Cadastros da Empresa &gt; Metas</strong>.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {activeGoals.map((goal) => {
+              const progress = computeGoalProgress({
+                goal,
+                students,
+                transactions,
+                classes,
+                locationNameById,
+              });
+              const badgeClasses =
+                progress.status === 'verde'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : progress.status === 'amarelo'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : progress.status === 'vermelho'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : 'bg-slate-100 text-slate-600 border-slate-200';
+              const barColor =
+                progress.status === 'verde'
+                  ? 'bg-emerald-500'
+                  : progress.status === 'amarelo'
+                    ? 'bg-amber-500'
+                    : progress.status === 'vermelho'
+                      ? 'bg-rose-500'
+                      : 'bg-slate-300';
+
+              return (
+                <div
+                  key={goal.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">{goal.nome}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {GOAL_INDICATOR_LABELS[goal.indicador]} • {goal.mesReferencia}
+                      </div>
+                    </div>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClasses}`}
+                    >
+                      {progress.hasData ? `${progress.percent.toFixed(0)}%` : 'Sem dados'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-baseline justify-between text-xs">
+                    <span className="font-bold text-slate-900">
+                      {progress.hasData ? progress.formattedCurrent : 'Sem dados no período'}
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Alvo: {progress.formattedTarget}
+                    </span>
+                  </div>
+
+                  <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                      style={{ width: `${progress.hasData ? Math.min(100, progress.percent) : 0}%` }}
+                    />
+                  </div>
+
+                  <div className="text-[11px] text-slate-500">{progress.detailLabel}</div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* DRE Table */}

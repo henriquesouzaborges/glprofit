@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Clock, 
   Calendar as CalendarIcon, 
@@ -36,10 +36,13 @@ import {
   saveFolhaTeachers,
   getFolhaTurmas, 
   saveFolhaTurmas,
+  deleteFolhaTurma,
   getFolhaEventos, 
   saveFolhaEventos,
+  deleteFolhaEvento,
   getFolhaRecords, 
   saveFolhaRecords,
+  deleteFolhaRecord,
   calculateDurationHours,
   calculateProjectedHours,
   MONTH_NAMES_PT,
@@ -47,24 +50,75 @@ import {
   DAYS_NAMES_FULL
 } from '../../../services/folhaPontoService';
 import { formatCurrency } from '../../../utils';
-import { SystemUser } from '../../../types';
+import { SystemUser, CompanyModality, CompanyLocation, TabType } from '../../../types';
 import { dispatchPushNotification } from '../../../services/notificationService';
+import { isEmpresaRole, isMasterAdminUser } from '../../../services/userService';
 
 type FolhaPontoSubSection = 'registro' | 'dashboard' | 'calendario' | 'turmas' | 'taxas';
 
 interface FolhaPontoViewProps {
   currentUser?: SystemUser | null;
+  modalities?: CompanyModality[];
+  locations?: CompanyLocation[];
+  onNavigateToTab?: (tab: TabType) => void;
 }
 
-export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) => {
+export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({
+  currentUser,
+  modalities = [],
+  locations = [],
+  onNavigateToTab
+}) => {
+  const activeModalities = useMemo(
+    () => modalities.filter((m) => m.ativo !== false),
+    [modalities]
+  );
+  const activeLocations = useMemo(
+    () => locations.filter((l) => l.ativo !== false),
+    [locations]
+  );
+  const isMaster = isMasterAdminUser(currentUser);
+  const callerCompanyId = useMemo(
+    () => (isMaster ? '' : (currentUser?.companyId || currentUser?.empresaId || '')),
+    [isMaster, currentUser?.companyId, currentUser?.empresaId]
+  );
+
   // Navigation State
   const [activeSection, setActiveSection] = useState<FolhaPontoSubSection>('registro');
 
-  // Persistence State
-  const [teachers, setTeachers] = useState<TeacherProfile[]>(() => getFolhaTeachers());
-  const [turmas, setTurmas] = useState<ProfTurma[]>(() => getFolhaTurmas());
-  const [eventos, setEventos] = useState<ProfEventAvulso[]>(() => getFolhaEventos());
-  const [records, setRecords] = useState<ProfClassRecord[]>(() => getFolhaRecords());
+  // Persistence State (isolated by companyId)
+  const [teachers, setTeachers] = useState<TeacherProfile[]>(() => getFolhaTeachers(callerCompanyId || undefined));
+  const [turmas, setTurmas] = useState<ProfTurma[]>(() => getFolhaTurmas(callerCompanyId || undefined));
+  const [eventos, setEventos] = useState<ProfEventAvulso[]>(() => getFolhaEventos(callerCompanyId || undefined));
+  const [records, setRecords] = useState<ProfClassRecord[]>(() => getFolhaRecords(callerCompanyId || undefined));
+
+  const activeTeachers = useMemo(
+    () => teachers.filter(t => t.active !== false),
+    [teachers]
+  );
+
+  useEffect(() => {
+    const syncLocalFolha = () => {
+      const nextTeachers = getFolhaTeachers(callerCompanyId || undefined);
+      const nextActive = nextTeachers.filter(t => t.active !== false);
+      setTeachers(nextTeachers);
+      setTurmas(getFolhaTurmas(callerCompanyId || undefined));
+      setEventos(getFolhaEventos(callerCompanyId || undefined));
+      setRecords(getFolhaRecords(callerCompanyId || undefined));
+      setSelectedTeacherId(prev => {
+        if (prev && nextActive.some(t => t.id === prev)) return prev;
+        const found = nextActive.find(t => t.email.toLowerCase() === currentUser?.email?.toLowerCase());
+        return found ? found.id : nextActive[0]?.id || '';
+      });
+    };
+    syncLocalFolha();
+    window.addEventListener('glprofit_folha_updated', syncLocalFolha);
+    window.addEventListener('glprofit_system_users_updated', syncLocalFolha);
+    return () => {
+      window.removeEventListener('glprofit_folha_updated', syncLocalFolha);
+      window.removeEventListener('glprofit_system_users_updated', syncLocalFolha);
+    };
+  }, [callerCompanyId, currentUser?.email]);
 
   // Date Selection for Daily Attendance Registration
   const [selectedDate, setSelectedDate] = useState<string>(() => {
@@ -77,9 +131,9 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
 
   // Selected Teacher for Registration view
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>(() => {
-    // If current user is a teacher, preselect him
-    const found = teachers.find(t => t.email.toLowerCase() === currentUser?.email?.toLowerCase());
-    return found ? found.id : teachers[0]?.id || 'prof-1';
+    const active = teachers.filter(t => t.active !== false);
+    const found = active.find(t => t.email.toLowerCase() === currentUser?.email?.toLowerCase());
+    return found ? found.id : active[0]?.id || '';
   });
 
   // Month Selection for Dashboard and Calendar (0-indexed month)
@@ -101,7 +155,7 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
   // Dashboard role view (coordenador vs professor)
   const isCoordinator = useMemo(() => {
     if (!currentUser) return true;
-    if (currentUser.role === 'admin' || currentUser.role === 'gerente') return true;
+    if (isMasterAdminUser(currentUser) || isEmpresaRole(currentUser.role) || currentUser.role === 'admin' || currentUser.role === 'gerente') return true;
     const prof = teachers.find(t => t.email.toLowerCase() === currentUser.email.toLowerCase());
     return prof?.role === 'coordinator';
   }, [currentUser, teachers]);
@@ -119,8 +173,8 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
     daysOfWeek: [1, 3, 5] as number[],
     startTime: '08:00',
     endTime: '09:30',
-    category: 'Futebol Infantil',
-    location: 'Campo Society 1',
+    category: '',
+    location: '',
     active: true
   });
 
@@ -132,13 +186,14 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
     startTime: '08:00',
     endTime: '12:00',
     teacherId: '',
-    location: 'Campo Society 1 & 2',
+    location: '',
     description: ''
   });
 
   const [isRateModalOpen, setIsRateModalOpen] = useState(false);
   const [selectedTeacherForRate, setSelectedTeacherForRate] = useState<TeacherProfile | null>(null);
   const [newHourlyRate, setNewHourlyRate] = useState<number>(60);
+  const [selectedSpecialties, setSelectedSpecialties] = useState<string[]>([]);
 
   // Email Reminders Simulation State
   const [isSendingReminders, setIsSendingReminders] = useState(false);
@@ -195,7 +250,7 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
       // Remove record
       const nextRecords = records.filter(r => r.id !== existing.id);
       setRecords(nextRecords);
-      saveFolhaRecords(nextRecords);
+      deleteFolhaRecord(existing.id, callerCompanyId || undefined).catch(() => {});
       showToast(`Registro de "${item.name}" desmarcado.`);
     } else {
       // Add record
@@ -209,12 +264,13 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
         hours: duration,
         hourlyRateApplied: hourlyRate,
         totalValue: parseFloat((duration * hourlyRate).toFixed(2)),
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
+        companyId: callerCompanyId || undefined
       };
 
       const nextRecords = [newRec, ...records];
       setRecords(nextRecords);
-      saveFolhaRecords(nextRecords);
+      saveFolhaRecords(nextRecords, callerCompanyId || undefined);
       showToast(`Presença e aula registrada: ${item.name} (${duration}h) - R$ ${newRec.totalValue.toFixed(2)}`);
       dispatchPushNotification({
         title: 'Presença Confirmada na Folha',
@@ -387,21 +443,23 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
         ...t,
         ...turmaFormData,
         teacherName: teacherObj?.name || 'Não atribuído',
-        durationHours: duration
+        durationHours: duration,
+        companyId: callerCompanyId || t.companyId
       } : t);
       setTurmas(nextTurmas);
-      saveFolhaTurmas(nextTurmas);
+      saveFolhaTurmas(nextTurmas, callerCompanyId || undefined);
       showToast('Turma atualizada com sucesso!');
     } else {
       const newTurma: ProfTurma = {
         id: `turma-${Date.now()}`,
         ...turmaFormData,
         teacherName: teacherObj?.name || 'Não atribuído',
-        durationHours: duration
+        durationHours: duration,
+        companyId: callerCompanyId || undefined
       };
       const nextTurmas = [...turmas, newTurma];
       setTurmas(nextTurmas);
-      saveFolhaTurmas(nextTurmas);
+      saveFolhaTurmas(nextTurmas, callerCompanyId || undefined);
       showToast(`Turma "${newTurma.name}" criada com sucesso!`);
     }
 
@@ -413,7 +471,7 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
     if (confirm(`Deseja realmente excluir a turma "${name}"?`)) {
       const nextTurmas = turmas.filter(t => t.id !== id);
       setTurmas(nextTurmas);
-      saveFolhaTurmas(nextTurmas);
+      deleteFolhaTurma(id, callerCompanyId || undefined).catch(() => {});
       showToast(`Turma "${name}" excluída.`);
     }
   };
@@ -429,21 +487,23 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
         ...ev,
         ...eventoFormData,
         teacherName: teacherObj?.name || 'Não atribuído',
-        durationHours: duration
+        durationHours: duration,
+        companyId: callerCompanyId || ev.companyId
       } : ev);
       setEventos(nextEventos);
-      saveFolhaEventos(nextEventos);
+      saveFolhaEventos(nextEventos, callerCompanyId || undefined);
       showToast('Evento atualizado com sucesso!');
     } else {
       const newEv: ProfEventAvulso = {
         id: `event-${Date.now()}`,
         ...eventoFormData,
         teacherName: teacherObj?.name || 'Qualquer Professor',
-        durationHours: duration
+        durationHours: duration,
+        companyId: callerCompanyId || undefined
       };
       const nextEventos = [...eventos, newEv];
       setEventos(nextEventos);
-      saveFolhaEventos(nextEventos);
+      saveFolhaEventos(nextEventos, callerCompanyId || undefined);
       showToast(`Evento "${newEv.name}" cadastrado com sucesso!`);
     }
 
@@ -455,19 +515,23 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
     if (confirm(`Deseja realmente remover o evento "${name}"?`)) {
       const nextEventos = eventos.filter(e => e.id !== id);
       setEventos(nextEventos);
-      saveFolhaEventos(nextEventos);
+      deleteFolhaEvento(id, callerCompanyId || undefined).catch(() => {});
       showToast(`Evento "${name}" removido.`);
     }
   };
 
-  // Hourly Rate update
+  // Hourly Rate & Specialties update
   const handleSaveTeacherRate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTeacherForRate) return;
-    const nextTeachers = teachers.map(t => t.id === selectedTeacherForRate.id ? { ...t, hourlyRate: Number(newHourlyRate) } : t);
+    const nextTeachers = teachers.map(t =>
+      t.id === selectedTeacherForRate.id
+        ? { ...t, hourlyRate: Number(newHourlyRate), specialties: selectedSpecialties }
+        : t
+    );
     setTeachers(nextTeachers);
-    saveFolhaTeachers(nextTeachers);
-    showToast(`Taxa de ${selectedTeacherForRate.name} atualizada para R$ ${newHourlyRate}/h!`);
+    saveFolhaTeachers(nextTeachers, callerCompanyId || undefined);
+    showToast(`Dados de ${selectedTeacherForRate.name} atualizados (R$ ${newHourlyRate}/h)!`);
     setIsRateModalOpen(false);
     setSelectedTeacherForRate(null);
   };
@@ -511,16 +575,6 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
             );
           })}
         </div>
-
-        {/* Brand Badge */}
-        <div className="flex items-center gap-2 self-end md:self-center shrink-0">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 hidden sm:inline">
-            Sistema de Horas
-          </span>
-          <span className="text-xs font-black bg-blue-50 text-blue-800 border border-blue-200 px-3 py-1 rounded-full">
-            VB SPORT
-          </span>
-        </div>
       </div>
 
       {/* 1. SEÇÃO: DIÁRIO DE CLASSE & REGISTRO DE PRESENÇA (Baseado em RegisterActivity.tsx) */}
@@ -551,11 +605,15 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
                   onChange={(e) => setSelectedTeacherId(e.target.value)}
                   className="bg-transparent font-bold text-slate-800 text-xs focus:outline-hidden cursor-pointer max-w-[170px] truncate"
                 >
-                  {teachers.map(t => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} (R$ {t.hourlyRate}/h)
-                    </option>
-                  ))}
+                  {activeTeachers.length === 0 ? (
+                    <option value="">Nenhum professor ativo</option>
+                  ) : (
+                    activeTeachers.map(t => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} (R$ {t.hourlyRate}/h)
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
 
@@ -1507,18 +1565,30 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
             </div>
 
             <div className="grid gap-3">
-              {teachers.map((t) => (
+              {activeTeachers.map((t) => (
                 <div
                   key={t.id}
-                  className="p-4 rounded-xl bg-slate-50/70 border border-slate-200 flex items-center justify-between gap-4"
+                  className="p-4 rounded-xl bg-slate-50/70 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-800 font-bold flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-800 font-bold flex items-center justify-center shrink-0">
                       {t.name.charAt(0)}
                     </div>
                     <div>
                       <span className="font-bold text-xs sm:text-sm text-slate-900 block">{t.name}</span>
                       <span className="text-[11px] text-slate-400 block">{t.email} • {t.department || 'Professor'}</span>
+                      {t.specialties && t.specialties.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {t.specialties.map((spec) => (
+                            <span
+                              key={spec}
+                              className="inline-flex px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[10px] font-semibold text-blue-700"
+                            >
+                              {spec}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1532,11 +1602,12 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
                       onClick={() => {
                         setSelectedTeacherForRate(t);
                         setNewHourlyRate(t.hourlyRate);
+                        setSelectedSpecialties(t.specialties || []);
                         setIsRateModalOpen(true);
                       }}
                       className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs transition-all cursor-pointer"
                     >
-                      Alterar Taxa
+                      Alterar Taxa / Especialidade
                     </button>
                   </div>
                 </div>
@@ -1623,6 +1694,55 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Modalidade</label>
+                  {activeModalities.length === 0 ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
+                      Cadastre uma modalidade em Configurações &gt; Cadastros da Empresa.
+                    </div>
+                  ) : (
+                    <select
+                      value={turmaFormData.category}
+                      onChange={(e) => setTurmaFormData({ ...turmaFormData, category: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-bold text-slate-800 bg-white"
+                    >
+                      <option value="">Selecione...</option>
+                      {activeModalities.map((m) => (
+                        <option key={m.id} value={m.nome}>
+                          {m.nome}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Local / Unidade</label>
+                  {activeLocations.length === 0 ? (
+                    <input
+                      type="text"
+                      placeholder="Unidade Principal"
+                      value={turmaFormData.location}
+                      onChange={(e) => setTurmaFormData({ ...turmaFormData, location: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-bold text-slate-800"
+                    />
+                  ) : (
+                    <select
+                      value={turmaFormData.location}
+                      onChange={(e) => setTurmaFormData({ ...turmaFormData, location: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-bold text-slate-800 bg-white"
+                    >
+                      <option value="">Selecione...</option>
+                      {activeLocations.map((loc) => (
+                        <option key={loc.id} value={loc.nome}>
+                          {loc.nome}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Professor Responsável</label>
                 <select
@@ -1630,7 +1750,7 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
                   onChange={(e) => setTurmaFormData({ ...turmaFormData, teacherId: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-bold text-slate-800 bg-white"
                 >
-                  {teachers.map(t => (
+                  {activeTeachers.map(t => (
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
                 </select>
@@ -1719,7 +1839,7 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
                   className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-bold text-slate-800 bg-white"
                 >
                   <option value="">Qualquer Professor</option>
-                  {teachers.map(t => (
+                  {activeTeachers.map(t => (
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
                 </select>
@@ -1769,11 +1889,59 @@ export const FolhaPontoView: React.FC<FolhaPontoViewProps> = ({ currentUser }) =
                 />
               </div>
 
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">
+                  Especialidades (Modalidades)
+                </label>
+                {activeModalities.length === 0 ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-800">
+                    Cadastre uma modalidade em{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsRateModalOpen(false);
+                        onNavigateToTab?.('configuracoes');
+                      }}
+                      className="underline font-bold cursor-pointer"
+                    >
+                      Configurações &gt; Cadastros da Empresa
+                    </button>
+                    .
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5 p-2.5 rounded-xl border border-slate-200 bg-slate-50 max-h-40 overflow-y-auto">
+                    {activeModalities.map((mod) => {
+                      const active = selectedSpecialties.includes(mod.nome);
+                      return (
+                        <button
+                          key={mod.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedSpecialties((prev) =>
+                              prev.includes(mod.nome)
+                                ? prev.filter((item) => item !== mod.nome)
+                                : [...prev, mod.nome]
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {mod.nome}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <button
                 type="submit"
                 className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold transition-all shadow-md active:scale-98 cursor-pointer mt-2"
               >
-                Atualizar Taxa
+                Salvar Alterações
               </button>
             </form>
           </div>

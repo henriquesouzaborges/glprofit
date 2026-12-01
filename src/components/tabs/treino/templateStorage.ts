@@ -1,5 +1,10 @@
 import { WorkoutTemplate } from '../../../types';
 import { WORKOUT_TEMPLATES } from './exerciseDatabase';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
+import { auth } from '../../../services/firebaseDbService';
 
 const STORAGE_KEY = 'gl_pro_fit_custom_workout_templates';
 
@@ -11,9 +16,9 @@ export const DEFAULT_INITIAL_CUSTOM_TEMPLATES: WorkoutTemplate[] = [
     category: 'Força',
     level: 'Avançado',
     objective: 'Desenvolvimento de força máxima, densidade muscular e simetria postural',
-    description: 'Protocolo de alta intensidade desenvolvido pelo Prof. Gianluca Marinho com ênfase em exercícios compostos livres e técnicas de pausa isométrica.',
+    description: 'Protocolo de alta intensidade com ênfase em exercícios compostos livres e técnicas de pausa isométrica.',
     isCustom: true,
-    author: 'Prof. Gianluca Marinho (CREF 112001-G/SP)',
+    author: 'Equipe Técnica GL PRO FIT',
     createdAt: '2026-09-24',
     splits: [
       {
@@ -77,7 +82,7 @@ export function saveCustomTemplate(template: WorkoutTemplate): WorkoutTemplate[]
     const preparedTemplate: WorkoutTemplate = {
       ...template,
       isCustom: true,
-      author: template.author || 'Prof. Gianluca Marinho (CREF 112001-G/SP)',
+      author: template.author || 'Equipe Técnica GL PRO FIT',
       createdAt: template.createdAt || new Date().toISOString().slice(0, 10)
     };
 
@@ -88,7 +93,9 @@ export function saveCustomTemplate(template: WorkoutTemplate): WorkoutTemplate[]
       updated = [preparedTemplate, ...current];
     }
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    void saveAssessmentSubRecord('custom_workout_templates', 'company_global', updated, {
+      localStorageKey: STORAGE_KEY
+    });
     window.dispatchEvent(new CustomEvent('gl_pro_fit_templates_updated', { detail: updated }));
     return updated;
   } catch (err) {
@@ -101,13 +108,31 @@ export function deleteCustomTemplate(templateId: string): WorkoutTemplate[] {
   try {
     const current = getCustomTemplates();
     const updated = current.filter(t => t.id !== templateId);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    void saveAssessmentSubRecord('custom_workout_templates', 'company_global', updated, {
+      localStorageKey: STORAGE_KEY
+    });
     window.dispatchEvent(new CustomEvent('gl_pro_fit_templates_updated', { detail: updated }));
     return updated;
   } catch (err) {
     console.error('Error deleting custom template:', err);
     return getCustomTemplates();
   }
+}
+
+export function subscribeCustomTemplates(
+  onUpdate: (templates: WorkoutTemplate[]) => void
+): () => void {
+  if (!auth?.currentUser) return () => {};
+  return subscribeAssessmentSubRecord<WorkoutTemplate[]>(
+    'custom_workout_templates',
+    'company_global',
+    (payload) => {
+      if (Array.isArray(payload)) {
+        onUpdate(payload);
+      }
+    },
+    { localStorageKey: STORAGE_KEY }
+  );
 }
 
 export function getAllWorkoutTemplates(customTemplatesList?: WorkoutTemplate[]): WorkoutTemplate[] {

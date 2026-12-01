@@ -42,8 +42,14 @@ import {
   Ruler,
   Edit3
 } from 'lucide-react';
-import { Student, PhysicalAssessmentData } from '../../../types';
+import { Student, PhysicalAssessmentData, SystemUser } from '../../../types';
 import { INITIAL_ASSESSMENTS } from '../treino/AvaliacoesFisicasTab';
+import {
+  deleteAssessmentSubRecord,
+  saveAssessmentSubRecord,
+  savePhysicalAssessment,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 import { AnamneseView } from './AnamneseView';
 import { DobrasCutaneasView } from './DobrasCutaneasView';
 import { BioimpedanciaView } from './BioimpedanciaView';
@@ -820,13 +826,21 @@ interface AvaliacoesHubViewProps {
   student: Student;
   onSelectStudentId?: (id: string) => void;
   onNavigateToConfig?: (protocolId?: string) => void;
+  currentUser?: SystemUser | null;
+  assessments?: PhysicalAssessmentData[];
+  onSaveAssessment?: (assessment: PhysicalAssessmentData) => void;
+  onDeleteAssessment?: (id: string) => void;
 }
 
 export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
   students,
   student: initialStudent,
   onSelectStudentId,
-  onNavigateToConfig
+  onNavigateToConfig,
+  currentUser,
+  assessments: propAssessments,
+  onSaveAssessment,
+  onDeleteAssessment: _onDeleteAssessment
 }) => {
   // Aluno atualmente selecionado para operações (com fallback para estado virgem)
   const activeInitialStudent = initialStudent || (students && students.length > 0 ? students[0] : DEFAULT_STUDENT_FALLBACK);
@@ -966,7 +980,7 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
     return null;
   });
 
-  // Atualiza rascunho ao trocar de aluno
+  // Atualiza rascunho ao trocar de aluno e sincroniza com Firestore
   useEffect(() => {
     try {
       const draftRaw = localStorage.getItem(`glprofit_draft_assessment_${selectedStudent.id}`);
@@ -978,33 +992,83 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
     } catch {
       setSavedDraft(null);
     }
-  }, [selectedStudent.id]);
 
-  // Lista de avaliações salvas do aluno
-  const [studentAssessments, setStudentAssessments] = useState<PhysicalAssessmentData[]>(() => {
+    const unsubDraft = subscribeAssessmentSubRecord<DraftAssessmentSession>(
+      'draft_session',
+      selectedStudent.id,
+      (cloudDraft) => {
+        if (cloudDraft) setSavedDraft(cloudDraft);
+      },
+      {
+        companyId: selectedStudent?.companyId || selectedStudent?.empresaId,
+        localStorageKey: `glprofit_draft_assessment_${selectedStudent.id}`
+      }
+    );
+    return () => unsubDraft();
+  }, [selectedStudent.id, selectedStudent?.companyId, selectedStudent?.empresaId]);
+
+  // Lista de avaliações salvas do aluno (prioriza Firestore lifted prop + sub-record fallback)
+  const [localHubAssessments, setLocalHubAssessments] = useState<PhysicalAssessmentData[]>(() => {
     return getAssessmentsForStudent(selectedStudent);
   });
 
-  // Atualiza automaticamente as avaliações e a seleção quando o aluno ativo mudar
+  const propStudentAssessments = useMemo(() => {
+    if (!propAssessments) return [];
+    return propAssessments
+      .filter(a => a.studentId === selectedStudent.id)
+      .sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+  }, [propAssessments, selectedStudent.id]);
+
+  const studentAssessments = useMemo(() => {
+    const merged = new Map<string, PhysicalAssessmentData>();
+    [...propStudentAssessments, ...localHubAssessments].forEach(item => {
+      if (item?.id && !merged.has(item.id)) merged.set(item.id, item);
+    });
+    return Array.from(merged.values()).sort(
+      (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
+    );
+  }, [propStudentAssessments, localHubAssessments]);
+
+  const setStudentAssessments = setLocalHubAssessments;
+
+  // Atualiza automaticamente as avaliações e sincroniza sub_record hub_sessions do Firestore
   useEffect(() => {
     const list = getAssessmentsForStudent(selectedStudent);
-    setStudentAssessments(list);
+    setLocalHubAssessments(list);
     setIsAnalysisExecuted(false);
     if (list.length > 0) {
       setSingleConsultationId(list[0].id);
       setAnalysisSelectedIds(list.map(a => a.id));
+    } else if (propStudentAssessments.length > 0) {
+      setSingleConsultationId(propStudentAssessments[0].id);
+      setAnalysisSelectedIds(propStudentAssessments.map(a => a.id));
     } else {
       setSingleConsultationId(null);
       setAnalysisSelectedIds([]);
     }
-  }, [selectedStudent.id]);
 
-  // Salva avaliações no localStorage
+    const unsubSessions = subscribeAssessmentSubRecord<PhysicalAssessmentData[]>(
+      'hub_sessions',
+      selectedStudent.id,
+      (cloudList) => {
+        if (Array.isArray(cloudList)) {
+          setLocalHubAssessments(cloudList);
+        }
+      },
+      {
+        companyId: selectedStudent?.companyId || selectedStudent?.empresaId,
+        localStorageKey: `glprofit_assessment_sessions_${selectedStudent.id}`
+      }
+    );
+    return () => unsubSessions();
+  }, [selectedStudent.id, selectedStudent?.companyId, selectedStudent?.empresaId]);
+
+  // Salva avaliações no localStorage e Firestore
   const saveAssessments = (updated: PhysicalAssessmentData[]) => {
-    setStudentAssessments(updated);
-    try {
-      localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify(updated));
-    } catch {}
+    setLocalHubAssessments(updated);
+    void saveAssessmentSubRecord('hub_sessions', selectedStudent, updated, {
+      localStorageKey: STORAGE_KEY_SESSIONS
+    });
   };
 
   // Toggle de seleção de protocolo para Nova Avaliação
@@ -1038,7 +1102,10 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
 
   // Excluir rascunho existente
   const handleDiscardDraft = () => {
-    localStorage.removeItem(STORAGE_KEY_DRAFT);
+    void deleteAssessmentSubRecord('draft_session', selectedStudent.id, {
+      companyId: selectedStudent?.companyId || selectedStudent?.empresaId,
+      localStorageKey: STORAGE_KEY_DRAFT
+    });
     setSavedDraft(null);
     showToast('Rascunho excluído com sucesso.');
   };
@@ -1061,7 +1128,10 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
   const handleConfirmDiscardChanges = () => {
     setShowCancelModal(false);
     setCompletedSessionProtocols([]);
-    localStorage.removeItem(STORAGE_KEY_DRAFT);
+    void deleteAssessmentSubRecord('draft_session', selectedStudent.id, {
+      companyId: selectedStudent?.companyId || selectedStudent?.empresaId,
+      localStorageKey: STORAGE_KEY_DRAFT
+    });
     setSavedDraft(null);
     setViewMode('dashboard');
     showToast('Avaliação cancelada e alterações descartadas.');
@@ -1081,10 +1151,10 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
       date: new Date().toISOString().slice(0, 10),
       savedAt: new Date().toISOString()
     };
-    try {
-      localStorage.setItem(STORAGE_KEY_DRAFT, JSON.stringify(draftPayload));
-      setSavedDraft(draftPayload);
-    } catch {}
+    void saveAssessmentSubRecord('draft_session', selectedStudent, draftPayload, {
+      localStorageKey: STORAGE_KEY_DRAFT
+    });
+    setSavedDraft(draftPayload);
     setViewMode('dashboard');
     showToast('Avaliação salva como rascunho! Você pode continuar a qualquer momento.');
   };
@@ -1096,7 +1166,7 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
       studentId: selectedStudent.id,
       studentName: selectedStudent.name,
       date: new Date().toISOString().slice(0, 10),
-      evaluator: 'Prof. Gianluca Marinho (CREF 112001-G/SP)',
+      evaluator: currentUser?.name || 'Equipe Técnica da Unidade',
       objective: 'Sessão Completa de Avaliação Física',
       protocol: 'pollock7',
       protocolName: `Bateria Personalizada (${selectedProtocolsForNew.length} Módulos)`,
@@ -1153,7 +1223,15 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
     };
 
     saveAssessments([newSession, ...studentAssessments]);
-    localStorage.removeItem(STORAGE_KEY_DRAFT);
+    if (onSaveAssessment) {
+      onSaveAssessment(newSession);
+    } else {
+      void savePhysicalAssessment(newSession, selectedStudent, currentUser).catch(() => {});
+    }
+    void deleteAssessmentSubRecord('draft_session', selectedStudent.id, {
+      companyId: selectedStudent?.companyId || selectedStudent?.empresaId,
+      localStorageKey: STORAGE_KEY_DRAFT
+    });
     setSavedDraft(null);
     setCompletedSessionProtocols([]);
     setViewMode('dashboard');
@@ -1194,7 +1272,7 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
     let msg = `📋 *GL PRO FIT • RELATÓRIO OFICIAL DE AVALIAÇÃO FÍSICA*\n`;
     msg += `👤 *Aluno:* ${targetStudent.name} (${targetStudent.code})\n`;
     msg += `📅 *Data de Emissão:* ${today}\n`;
-    msg += `👨‍🏫 *Responsável Técnico:* Prof. Gianluca Marinho (CREF 112001-G/SP)\n\n`;
+    msg += `👨‍🏫 *Responsável Técnico:* Equipe Técnica da Unidade\n\n`;
     msg += `📊 *Módulos Inclusos no Laudo:*\n`;
     selectedModuleNames.forEach(m => {
       msg += `  • ${m}\n`;
@@ -1518,7 +1596,7 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
                     {selectedStudent.name}
                   </h4>
                   <p className="text-xs text-slate-600">
-                    Matrícula: {selectedStudent.code} • {selectedStudent.gender || 'Gênero não inf.'} • {selectedStudent.plan || 'Plano Pro'}
+                    Matrícula: {selectedStudent.code} • {selectedStudent.gender || 'Gênero não inf.'} • {selectedStudent.plan || selectedStudent.planName || 'Sem Plano Definido'}
                   </p>
                 </div>
               </div>
@@ -1682,7 +1760,7 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
           bmr: activeItem.bmr || 1730,
           date: activeItem.date || '15/09/2026',
           protocolName: activeItem.protocolName || 'Pollock 7 Dobras & Bioimpedância',
-          evaluator: activeItem.evaluator || 'Prof. Gianluca Marinho (CREF 112001-G/SP)',
+          evaluator: activeItem.evaluator || 'Equipe Técnica da Unidade',
           objective: activeItem.objective || 'Hipertrofia Muscular & Condicionamento Físico',
           composition: {
             bodyFatPercentage: activeItem.composition?.bodyFatPercentage || 14.2,
@@ -1923,7 +2001,7 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
                           Matrícula: <strong className="text-slate-700">{currentAnalysisStudent.code}</strong> • {currentAnalysisStudent.gender || 'Masculino'}
                         </p>
                         <p className="text-[10px] text-slate-400 truncate">
-                          Plano: {currentAnalysisStudent.planName || 'Plano Pro'} • {currentAnalysisStudent.email || 'aluno@glprofit.com'}
+                          Plano: {currentAnalysisStudent.planName || 'Sem Plano Definido'} • {currentAnalysisStudent.email || 'E-mail não informado'}
                         </p>
                       </div>
                     </div>
@@ -2800,7 +2878,7 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
               </div>
               <div className="text-right">
                 <span className="text-[10px] font-bold text-slate-400 block uppercase">Plano Ativo</span>
-                <span className="text-xs font-black text-blue-700">{selectedStudent.plan || 'Plano Pro'}</span>
+                <span className="text-xs font-black text-blue-700">{selectedStudent.plan || selectedStudent.planName || 'Sem Plano Definido'}</span>
               </div>
             </div>
 
@@ -3163,7 +3241,7 @@ export const AvaliacoesHubView: React.FC<AvaliacoesHubViewProps> = ({
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
               <span className="font-bold block text-slate-900">Especificações do Documento:</span>
               <p className="text-[11px] text-slate-500">
-                Cabeçalho institucional GL PRO FIT, dados cineantropométricos, tabelas normativas, parecer técnico e campo de assinatura do Prof. Gianluca Marinho (CREF 112001-G/SP).
+                Cabeçalho institucional GL PRO FIT, dados cineantropométricos, tabelas normativas, parecer técnico e campo de assinatura do avaliador responsável.
               </p>
             </div>
 

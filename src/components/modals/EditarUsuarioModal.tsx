@@ -1,17 +1,26 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  X, 
-  ShieldCheck, 
-  Check, 
-  User, 
-  Mail, 
-  Phone, 
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  X,
+  ShieldCheck,
+  Check,
+  User,
+  Mail,
+  Phone,
   Building,
   Lock,
   Sparkles
 } from 'lucide-react';
 import { EmpresaCliente, SystemUser, SystemUserRole } from '../../types';
-import { ALL_SYSTEM_MODULES, SystemModuleDefinition } from '../../services/userService';
+import {
+  ALL_SYSTEM_MODULES,
+  SystemModuleDefinition,
+  DEFAULT_EMPRESA_ALLOWED_MODULES,
+  isMasterAdminUser,
+  isModuleEnabledInCompany,
+  isStudentRole,
+  resolveEffectiveStudentPermissions
+} from '../../services/userService';
+import { CARGO_PRESETS, CargoPresetKey } from './NovoUsuarioModal';
 
 interface EditarUsuarioModalProps {
   isOpen: boolean;
@@ -19,7 +28,34 @@ interface EditarUsuarioModalProps {
   onClose: () => void;
   onSaveUser: (updatedUser: SystemUser) => void;
   empresasClientes?: EmpresaCliente[];
+  currentUser?: SystemUser | null;
 }
+
+const resolveCargoKeyFromUser = (user: SystemUser): CargoPresetKey => {
+  const cargoLower = (user.cargoLabel || '').trim().toLowerCase();
+  if (cargoLower.includes('auxiliar')) return 'auxiliar';
+  if (cargoLower.includes('secret')) return 'secretario';
+  if (cargoLower.includes('professor') || cargoLower.includes('treinador')) return 'professor';
+  if (cargoLower.includes('recep')) return 'recepcao';
+  if (cargoLower.includes('financ')) return 'financeiro';
+  if (cargoLower.includes('gerente')) return 'gerente';
+
+  switch (user.role) {
+    case 'admin':
+      return 'admin';
+    case 'treinador':
+      return 'professor';
+    case 'recepcao':
+      return 'recepcao';
+    case 'financeiro':
+      return 'financeiro';
+    case 'gerente':
+    case 'empresa':
+      return 'gerente';
+    default:
+      return 'recepcao';
+  }
+};
 
 export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
   isOpen,
@@ -27,25 +63,59 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
   onClose,
   onSaveUser,
   empresasClientes = [],
+  currentUser,
 }) => {
+  const isMaster = isMasterAdminUser(currentUser);
+  const callerCompanyId = currentUser?.companyId || currentUser?.empresaId || '';
+
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [cargoKey, setCargoKey] = useState<CargoPresetKey>('recepcao');
   const [role, setRole] = useState<SystemUserRole>('recepcao');
+  const [cargoLabel, setCargoLabel] = useState<string>('');
   const [department, setDepartment] = useState('');
   const [active, setActive] = useState(true);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [empresaId, setEmpresaId] = useState('');
   const [error, setError] = useState<string | null>(null);
 
+  const selectedCompanyId = isMaster ? empresaId : callerCompanyId;
+  const targetCompany = useMemo(
+    () => empresasClientes.find(emp => emp.id === selectedCompanyId),
+    [empresasClientes, selectedCompanyId]
+  );
+
+  const companyAllowedModules = useMemo(() => {
+    if (isMaster && !selectedCompanyId) {
+      return ALL_SYSTEM_MODULES.map(m => m.id);
+    }
+    if (targetCompany?.allowedModules && targetCompany.allowedModules.length > 0) {
+      return targetCompany.allowedModules;
+    }
+    if (!isMaster && currentUser?.permissions && currentUser.permissions.length > 0) {
+      return currentUser.permissions;
+    }
+    return DEFAULT_EMPRESA_ALLOWED_MODULES as string[];
+  }, [isMaster, selectedCompanyId, targetCompany, currentUser]);
+
+  const visibleModules = useMemo(() => {
+    if (isMaster && !selectedCompanyId) return ALL_SYSTEM_MODULES;
+    return ALL_SYSTEM_MODULES.filter(
+      m => m.id !== 'empresas_clientes' && isModuleEnabledInCompany(m.id, companyAllowedModules)
+    );
+  }, [isMaster, selectedCompanyId, companyAllowedModules]);
+
   useEffect(() => {
     if (user) {
       setName(user.name || '');
       setPhone(user.phone || '');
       setRole(user.role || 'recepcao');
+      setCargoKey(resolveCargoKeyFromUser(user));
+      setCargoLabel(user.cargoLabel || '');
       setDepartment(user.department || '');
       setActive(user.active !== undefined ? user.active : true);
       setPermissions(user.permissions || []);
-      setEmpresaId(user.empresaId || '');
+      setEmpresaId(user.companyId || user.empresaId || '');
       setError(null);
     }
   }, [user, isOpen]);
@@ -60,29 +130,53 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
 
   if (!isOpen || !user) return null;
 
-  const isAdmin = role === 'admin';
+  const isPrimaryEmpresaAccount = user.role === 'empresa';
+  const isAdmin = role === 'admin' && isMaster;
+
+  const selectableCargos = CARGO_PRESETS.filter(c => (c.key === 'admin' ? isMaster : true));
 
   const togglePermission = (modId: string) => {
-    if (isAdmin) return; // Admins have all permissions
-    setPermissions(prev => 
-      prev.includes(modId) 
-        ? prev.filter(p => p !== modId) 
+    if (isAdmin) return;
+    if (!(isMaster && !selectedCompanyId) && (modId === 'empresas_clientes' || !isModuleEnabledInCompany(modId, companyAllowedModules))) {
+      return;
+    }
+    setPermissions(prev =>
+      prev.includes(modId)
+        ? prev.filter(p => p !== modId)
         : [...prev, modId]
     );
   };
 
   const handleSelectAll = () => {
-    setPermissions(ALL_SYSTEM_MODULES.map(m => m.id));
+    setPermissions(visibleModules.map(m => m.id));
   };
 
   const handleClearAll = () => {
     setPermissions(['inicio']);
   };
 
-  const handleRoleChange = (newRole: SystemUserRole) => {
-    setRole(newRole);
-    if (newRole === 'admin') {
+  const handleApplyCargoDefaults = () => {
+    const preset = CARGO_PRESETS.find(c => c.key === cargoKey);
+    if (!preset) return;
+    const filtered = (isMaster && !selectedCompanyId)
+      ? preset.defaultPermissions
+      : preset.defaultPermissions.filter(
+          p => p !== 'empresas_clientes' && isModuleEnabledInCompany(p, companyAllowedModules)
+        );
+    setPermissions(filtered.length > 0 ? filtered : ['inicio']);
+  };
+
+  const handleCargoChange = (nextKey: CargoPresetKey) => {
+    if (isPrimaryEmpresaAccount) return;
+    const safeKey: CargoPresetKey = !isMaster && nextKey === 'admin' ? 'gerente' : nextKey;
+    const preset = CARGO_PRESETS.find(c => c.key === safeKey) || CARGO_PRESETS[0];
+    setCargoKey(safeKey);
+    setRole(preset.role);
+    setCargoLabel(preset.cargoLabel);
+    if (preset.role === 'admin' && isMaster) {
       setPermissions(ALL_SYSTEM_MODULES.map(m => m.id));
+    } else if (isStudentRole(preset.role)) {
+      setPermissions(resolveEffectiveStudentPermissions(permissions, companyAllowedModules));
     }
   };
 
@@ -93,22 +187,36 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
       return;
     }
 
-    const finalPermissions = isAdmin 
-      ? ALL_SYSTEM_MODULES.map(m => m.id)
-      : (permissions.length > 0 ? permissions : ['inicio']);
+    const safeRole: SystemUserRole = isPrimaryEmpresaAccount
+      ? 'empresa'
+      : (!isMaster && role === 'admin' ? 'gerente' : role);
 
-    const selectedEmpresa = empresasClientes.find(emp => emp.id === empresaId);
+    const finalPermissions = (safeRole === 'admin' && isMaster)
+      ? ALL_SYSTEM_MODULES.map(m => m.id)
+      : isStudentRole(safeRole)
+        ? resolveEffectiveStudentPermissions(permissions, companyAllowedModules)
+        : (permissions.length > 0 ? permissions : ['inicio']).filter(
+            p => (isMaster && !selectedCompanyId) || (p !== 'empresas_clientes' && isModuleEnabledInCompany(p, companyAllowedModules))
+          );
+
+    const effectiveEmpresaId = isMaster ? empresaId : (currentUser?.companyId || currentUser?.empresaId || empresaId);
+    const selectedEmpresa = empresasClientes.find(emp => emp.id === effectiveEmpresaId);
+    const preset = CARGO_PRESETS.find(c => c.key === cargoKey);
 
     const updatedUser: SystemUser = {
       ...user,
       name: name.trim(),
       phone: phone.trim() || undefined,
-      role,
+      role: safeRole,
+      cargoLabel: isPrimaryEmpresaAccount
+        ? (user.cargoLabel || 'Gestor da Empresa')
+        : (cargoLabel || preset?.cargoLabel || undefined),
       department: department.trim() || undefined,
       active,
-      permissions: finalPermissions,
-      empresaId: selectedEmpresa ? selectedEmpresa.id : (empresaId || undefined),
-      empresaName: selectedEmpresa ? selectedEmpresa.name : (empresaId ? user.empresaName : undefined),
+      permissions: finalPermissions.length > 0 ? finalPermissions : ['inicio'],
+      companyId: selectedEmpresa ? selectedEmpresa.id : (effectiveEmpresaId || undefined),
+      empresaId: selectedEmpresa ? selectedEmpresa.id : (effectiveEmpresaId || undefined),
+      empresaName: selectedEmpresa ? selectedEmpresa.name : (effectiveEmpresaId ? user.empresaName : undefined),
     };
 
     onSaveUser(updatedUser);
@@ -123,7 +231,7 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
   ];
 
   return (
-    <div 
+    <div
       className="fixed inset-0 z-50 flex items-start justify-center pt-6 sm:pt-10 md:pt-12 pb-8 p-3 sm:p-4 overflow-y-auto bg-slate-900/60 backdrop-blur-xs"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -146,6 +254,7 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors cursor-pointer"
             title="Fechar"
@@ -197,20 +306,25 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Perfil de Acesso (Cargo)
+                Função / Cargo na Empresa
               </label>
-              <select
-                value={role}
-                onChange={(e) => handleRoleChange(e.target.value as SystemUserRole)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:border-blue-500 focus:outline-hidden"
-              >
-                <option value="admin">Administrador (Acesso Total irrestrito)</option>
-                <option value="gerente">Gerente de Unidade</option>
-                <option value="treinador">Treinador / Professor</option>
-                <option value="recepcao">Recepção / Atendente PDV</option>
-                <option value="financeiro">Financeiro / Controladoria</option>
-                <option value="aluno">Aluno Matriculado</option>
-              </select>
+              {isPrimaryEmpresaAccount ? (
+                <div className="w-full rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs font-bold text-indigo-800">
+                  Empresa Cliente (Gestor Principal)
+                </div>
+              ) : (
+                <select
+                  value={cargoKey}
+                  onChange={(e) => handleCargoChange(e.target.value as CargoPresetKey)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:border-blue-500 focus:outline-hidden cursor-pointer"
+                >
+                  {selectableCargos.map(c => (
+                    <option key={c.key} value={c.key}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div>
@@ -222,7 +336,7 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
                   type="text"
                   value={department}
                   onChange={(e) => setDepartment(e.target.value)}
-                  placeholder="Ex: Recepção Matriz"
+                  placeholder="Ex: Secretaria Manhã"
                   className="w-full rounded-lg border border-slate-200 pl-8 pr-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-hidden"
                 />
                 <Building className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
@@ -251,10 +365,11 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
               </label>
               <button
                 type="button"
+                disabled={isPrimaryEmpresaAccount && !isMaster}
                 onClick={() => setActive(!active)}
-                className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
-                  active 
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800' 
+                className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                  active
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                     : 'border-rose-200 bg-rose-50 text-rose-800'
                 }`}
               >
@@ -263,7 +378,7 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
               </button>
             </div>
 
-            {empresasClientes.length > 0 && (
+            {isMaster && empresasClientes.length > 0 && (
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Vincular à Empresa Cliente (Opcional)
@@ -293,7 +408,7 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
               <div>
                 <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 uppercase tracking-wide">
                   <Lock className="h-3.5 w-3.5 text-blue-600" />
-                  Abas & Módulos Autorizados ({isAdmin ? 'Todos (Admin)' : `${permissions.length} de ${ALL_SYSTEM_MODULES.length}`})
+                  Abas & Módulos Autorizados ({isAdmin ? 'Todos (Admin)' : `${permissions.length} de ${visibleModules.length}`})
                 </h3>
                 <p className="text-[11px] text-slate-500">
                   Somente as abas marcadas abaixo aparecerão na barra lateral e serão acessíveis por este operador.
@@ -301,7 +416,19 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
               </div>
 
               {!isAdmin && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isPrimaryEmpresaAccount && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleApplyCargoDefaults}
+                        className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer"
+                      >
+                        Padrão do Cargo
+                      </button>
+                      <span className="text-slate-300">•</span>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={handleSelectAll}
@@ -334,7 +461,8 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
             ) : (
               <div className="space-y-4">
                 {categories.map((cat) => {
-                  const catModules = ALL_SYSTEM_MODULES.filter(m => m.category === cat.key);
+                  const catModules = visibleModules.filter(m => m.category === cat.key);
+                  if (catModules.length === 0) return null;
                   return (
                     <div key={cat.key} className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3">
                       <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
@@ -348,14 +476,14 @@ export const EditarUsuarioModal: React.FC<EditarUsuarioModalProps> = ({
                               key={mod.id}
                               onClick={() => togglePermission(mod.id)}
                               className={`flex items-start gap-2.5 p-2 rounded-lg border text-xs cursor-pointer transition-all ${
-                                isChecked 
-                                  ? 'border-blue-300 bg-white text-slate-900 shadow-xs' 
+                                isChecked
+                                  ? 'border-blue-300 bg-white text-slate-900 shadow-xs'
                                   : 'border-slate-200 bg-slate-50/80 text-slate-400 hover:bg-white'
                               }`}
                             >
                               <div className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border mt-0.5 transition-colors ${
-                                isChecked 
-                                  ? 'border-blue-600 bg-blue-600 text-white' 
+                                isChecked
+                                  ? 'border-blue-600 bg-blue-600 text-white'
                                   : 'border-slate-300 bg-white'
                               }`}>
                                 {isChecked && <Check className="h-3 w-3 stroke-[3]" />}

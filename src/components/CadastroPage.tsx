@@ -23,17 +23,19 @@ import {
   LogIn,
   Building2
 } from 'lucide-react';
-import { SystemUser, Student, EmpresaCliente, Plan } from '../types';
-import { getSystemUsers, saveSystemUsers } from '../services/userService';
+import { doc, setDoc } from 'firebase/firestore';
+import { SystemUser, Student, EmpresaCliente, Plan, CompanyModality } from '../types';
+import { getSystemUsers, saveSystemUsers, resolveEffectiveStudentPermissions } from '../services/userService';
 import { logSecurityEvent } from '../services/securityService';
 import { SegurancaDadosModal } from './modals/SegurancaDadosModal';
 import { mapFirebaseAuthError, registerFirebaseAuthAccount } from '../lib/firebase';
-import { saveDocToFirestore, auth } from '../services/firebaseDbService';
+import { sanitizeForFirestore } from '../services/firebaseDbService';
 import {
   fetchStudentInviteById,
   isLegacyPlaceholderCompanyName,
   MATRIX_UNIT_COMPANY_ID,
-  recordCompanyStudentLink
+  recordCompanyStudentLink,
+  validateStudentRegistrationLink
 } from '../services/studentInviteService';
 
 interface CadastroPageProps {
@@ -41,6 +43,7 @@ interface CadastroPageProps {
   onCadastroSuccess?: (data: { user: SystemUser; student?: Student }) => void;
   empresasClientes?: EmpresaCliente[];
   plans?: Plan[];
+  modalities?: CompanyModality[];
   gymName?: string;
 }
 
@@ -63,6 +66,7 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
   onCadastroSuccess,
   empresasClientes = [],
   plans = [],
+  modalities = [],
   gymName
 }) => {
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
@@ -74,6 +78,8 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isInvalidLink, setIsInvalidLink] = useState(false);
+  const [isValidatingLink, setIsValidatingLink] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
   const [completedInfo, setCompletedInfo] = useState<{
     user: SystemUser;
@@ -105,7 +111,7 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
     if (companyIdParam || empresaNameParam || inviteId) {
       const matchedEmp = empresasClientes.find(e => e.id === companyIdParam);
       const safeGymName =
-        gymName && !isLegacyPlaceholderCompanyName(gymName) ? gymName : 'GL PRO FIT (Matriz)';
+        gymName && !isLegacyPlaceholderCompanyName(gymName) ? gymName : 'GL PRO FIT';
       return {
         inviteId,
         empresaId: companyIdParam || MATRIX_UNIT_COMPANY_ID,
@@ -133,7 +139,8 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
       cpf: '',
       birthDate: '',
       gender: 'nao_informar',
-      modality: 'Musculação & Cardio',
+      selectedPlanId: '',
+      modality: '',
       emergencyContact: '',
       acceptTerms: true
     };
@@ -158,7 +165,8 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
     name: '',
     birthDate: '',
     cpfOrDoc: '',
-    modality: 'Natação Infantil',
+    selectedPlanId: '',
+    modality: '',
     medicalNotes: '',
     emergencyContact: '',
     acceptMinorAuth: true
@@ -170,36 +178,140 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
     const inviteId =
       params.get('invite') ||
       params.get('inviteId') ||
-      params.get('token');
-    if (!inviteId) return;
+      params.get('token') ||
+      undefined;
+    const companyIdParam =
+      params.get('companyId') ||
+      params.get('empresaId') ||
+      params.get('tenantId') ||
+      '';
 
-    fetchStudentInviteById(inviteId).then((invite) => {
-      if (!invite) return;
-      const matchedPlan = plans.find(p => p.id === invite.suggestedPlanId);
-      const inviteCompanyId = invite.companyId || invite.empresaId || MATRIX_UNIT_COMPANY_ID;
-      const safeEmpresaName = isLegacyPlaceholderCompanyName(invite.empresaName)
-        ? (gymName && !isLegacyPlaceholderCompanyName(gymName) ? gymName : 'GL PRO FIT')
-        : invite.empresaName;
-      setInviteContext({
-        inviteId: invite.id,
-        empresaId: inviteCompanyId,
-        empresaName: safeEmpresaName,
-        empresaLogoUrl: invite.empresaLogoUrl,
-        invitedByUserId: invite.invitedByUserId,
-        invitedByEmail: invite.invitedByEmail,
-        suggestedPlanId: invite.suggestedPlanId,
-        suggestedPlanName: invite.suggestedPlanName || matchedPlan?.name,
-        suggestedPlanPrice: matchedPlan?.price
-      });
-      setStudentForm(prev => ({
-        ...prev,
-        name: prev.name || invite.studentName || '',
-        email: prev.email || invite.studentEmail || '',
-        phone: prev.phone || invite.studentPhone || '',
-        modality: invite.suggestedPlanName || prev.modality
-      }));
-    }).catch(() => {});
+    if (!inviteId && !companyIdParam) return;
+
+    let cancelled = false;
+    setIsValidatingLink(true);
+
+    (async () => {
+      try {
+        // Validação no servidor + fallback no cliente
+        let serverValid = true;
+        if (companyIdParam) {
+          try {
+            const resp = await fetch(
+              `/api/cadastro/validate-link?companyId=${encodeURIComponent(companyIdParam)}${inviteId ? `&invite=${encodeURIComponent(inviteId)}` : ''}`
+            );
+            if (resp.ok) {
+              const json = await resp.json();
+              if (!json.valid && !json.checkClientSide) {
+                serverValid = false;
+              }
+            }
+          } catch {
+            // Segue validação local/Firestore
+          }
+        }
+
+        const validation = await validateStudentRegistrationLink({
+          inviteId,
+          companyId: companyIdParam || undefined
+        });
+
+        if (cancelled) return;
+
+        if (!serverValid || !validation.valid) {
+          setIsInvalidLink(true);
+          setErrorMessage('Este link de cadastro é inválido. Solicite um novo à academia.');
+          return;
+        }
+
+        setIsInvalidLink(false);
+        const invite = validation.invite || (inviteId ? await fetchStudentInviteById(inviteId) : null);
+        if (invite) {
+          const inviteCompanyId = invite.companyId || invite.empresaId || companyIdParam || MATRIX_UNIT_COMPANY_ID;
+          const activePlansList = plans.filter((p) => {
+            if (p.ativo === false || p.active === false) return false;
+            const pid = p.companyId || p.empresaId;
+            return inviteCompanyId && inviteCompanyId !== MATRIX_UNIT_COMPANY_ID
+              ? pid === inviteCompanyId
+              : !pid || pid === MATRIX_UNIT_COMPANY_ID;
+          });
+          const matchedPlan = invite.suggestedPlanId
+            ? activePlansList.find(p => p.id === invite.suggestedPlanId)
+            : undefined;
+          const safeEmpresaName = isLegacyPlaceholderCompanyName(invite.empresaName)
+            ? (validation.companyName || (gymName && !isLegacyPlaceholderCompanyName(gymName) ? gymName : 'GL PRO FIT'))
+            : invite.empresaName;
+          setInviteContext({
+            inviteId: invite.id,
+            empresaId: inviteCompanyId,
+            empresaName: safeEmpresaName,
+            empresaLogoUrl: invite.empresaLogoUrl,
+            invitedByUserId: invite.invitedByUserId,
+            invitedByEmail: invite.invitedByEmail,
+            suggestedPlanId: matchedPlan?.id,
+            suggestedPlanName: matchedPlan?.name,
+            suggestedPlanPrice: matchedPlan ? Number(matchedPlan.price) || 0 : undefined
+          });
+          setStudentForm(prev => ({
+            ...prev,
+            name: prev.name || invite.studentName || '',
+            email: prev.email || invite.studentEmail || '',
+            phone: prev.phone || invite.studentPhone || '',
+            selectedPlanId: prev.selectedPlanId || matchedPlan?.id || ''
+          }));
+          if (matchedPlan?.id) {
+            setDependentStudentForm(prev => ({
+              ...prev,
+              selectedPlanId: prev.selectedPlanId || matchedPlan.id
+            }));
+          }
+        } else if (validation.companyName && companyIdParam) {
+          setInviteContext(prev => ({
+            ...(prev || { empresaId: companyIdParam, empresaName: validation.companyName! }),
+            empresaId: companyIdParam,
+            empresaName: validation.companyName!
+          }));
+        }
+      } finally {
+        if (!cancelled) setIsValidatingLink(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [plans, gymName]);
+
+  const targetCompanyId = React.useMemo(() => {
+    if (inviteContext?.empresaId) return inviteContext.empresaId;
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('companyId') || params.get('empresaId') || params.get('tenantId') || MATRIX_UNIT_COMPANY_ID;
+    }
+    return MATRIX_UNIT_COMPANY_ID;
+  }, [inviteContext?.empresaId]);
+
+  const activeCompanyPlans = React.useMemo(() => {
+    return plans.filter((p) => {
+      if (p.ativo === false || p.active === false) return false;
+      const pid = p.companyId || p.empresaId;
+      if (targetCompanyId && targetCompanyId !== MATRIX_UNIT_COMPANY_ID) {
+        return pid === targetCompanyId;
+      }
+      return !pid || pid === MATRIX_UNIT_COMPANY_ID;
+    });
+  }, [plans, targetCompanyId]);
+
+  const activeCompanyModalities = React.useMemo(() => {
+    return modalities.filter((m) => {
+      if (m.ativo === false) return false;
+      const mid = m.companyId || m.empresaId;
+      if (targetCompanyId && targetCompanyId !== MATRIX_UNIT_COMPANY_ID) {
+        return mid === targetCompanyId;
+      }
+      return !mid || mid === MATRIX_UNIT_COMPANY_ID;
+    });
+  }, [modalities, targetCompanyId]);
 
   // Toggle Theme
   const toggleTheme = () => {
@@ -250,6 +362,11 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
     e.preventDefault();
     setErrorMessage(null);
 
+    if (isInvalidLink) {
+      setErrorMessage('Este link de cadastro é inválido. Solicite um novo à academia.');
+      return;
+    }
+
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     const cleanEmail = studentForm.email.trim().toLowerCase();
     const cpfDigits = studentForm.cpf.replace(/\D/g, '');
@@ -263,7 +380,7 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
       return;
     }
     if (cleanEmail === 'marinho.gianluca@gmail.com') {
-      setErrorMessage('Este e-mail administrativo foi desativado no sistema.');
+      setErrorMessage('E-mail inválido para cadastro de aluno.');
       return;
     }
     if (studentForm.password.length < 6) {
@@ -295,22 +412,6 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
     setIsLoading(true);
 
     try {
-      let registeredUid = '';
-      try {
-        const authResult = await registerFirebaseAuthAccount(cleanEmail, studentForm.password);
-        registeredUid = authResult.uid;
-      } catch (authErr: any) {
-        setErrorMessage(mapFirebaseAuthError(authErr, 'register'));
-        setIsLoading(false);
-        return;
-      }
-
-      if (!registeredUid) {
-        setErrorMessage('Não foi possível confirmar a criação da sua conta segura no Firebase Auth.');
-        setIsLoading(false);
-        return;
-      }
-
       const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
       const urlCompanyId =
         urlParams?.get('companyId') ||
@@ -325,9 +426,9 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
       const safeFallbackCompanyName =
         gymName && !isLegacyPlaceholderCompanyName(gymName) ? gymName : 'GL PRO FIT';
       const resolvedEmpresaName =
-        (inviteContext?.empresaName && !isLegacyPlaceholderCompanyName(inviteContext.empresaName)
+        inviteContext?.empresaName && !isLegacyPlaceholderCompanyName(inviteContext.empresaName)
           ? inviteContext.empresaName
-          : safeFallbackCompanyName);
+          : safeFallbackCompanyName;
 
       const studentId = `alu-${Date.now()}`;
       const codeNumber = Math.floor(1000 + Math.random() * 9000);
@@ -335,124 +436,148 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
       const consentTimestamp = new Date().toISOString();
       const today = consentTimestamp.slice(0, 10);
       const nextMonth = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-      const matchedPlan = plans.find(p => p.id === inviteContext?.suggestedPlanId || p.name === studentForm.modality);
+      const chosenPlanId = studentForm.selectedPlanId || inviteContext?.suggestedPlanId || '';
+      const matchedPlan = chosenPlanId
+        ? activeCompanyPlans.find(p => p.id === chosenPlanId)
+        : undefined;
 
-      // Create System User (ID aligned with Firebase Auth UID, sem senha em texto plano, com companyId e LGPD)
-      const newSystemUser: SystemUser = {
-        id: registeredUid,
-        name: studentForm.name.trim(),
-        email: cleanEmail,
-        role: 'aluno',
-        phone: studentForm.phone || undefined,
-        active: true,
-        createdAt: today,
-        lastLogin: 'Primeiro acesso',
-        department: `Aluno - ${resolvedEmpresaName}`,
-        permissions: ['inicio', 'treinos', 'agenda', 'avaliacoes', 'nutricao', 'bem_estar'],
-        companyId: resolvedCompanyId,
-        empresaId: resolvedCompanyId,
-        empresaName: resolvedEmpresaName,
-        invitedByUserId: inviteContext?.invitedByUserId,
-        inviteToken: inviteContext?.inviteId,
-        consentLgpd: true,
-        consentLgpdDate: consentTimestamp,
-        consentLgpdVersion: '2026.1'
-      };
+      let builtUser: SystemUser | null = null;
+      let builtStudent: Student | null = null;
 
-      // Create Student Record (companyId + empresaId + consentLgpd obrigatórios, zero senha)
-      const newStudent: Student = {
-        id: studentId,
-        code: studentCode,
-        name: studentForm.name.trim(),
-        email: cleanEmail,
-        phone: studentForm.phone || '(11) 90000-0000',
-        cpf: studentForm.cpf || '000.000.000-00',
-        birthDate: studentForm.birthDate || '2000-01-01',
-        photo: '',
-        status: 'ativo',
-        planId: matchedPlan?.id || inviteContext?.suggestedPlanId || 'plan-custom',
-        planName: matchedPlan?.name || inviteContext?.suggestedPlanName || studentForm.modality,
-        planPrice: matchedPlan?.price ?? inviteContext?.suggestedPlanPrice ?? 149.90,
-        startDate: today,
-        endDate: nextMonth,
-        dueDate: '10',
-        pendingAmount: 0,
-        consentLgpd: true,
-        consentLgpdDate: consentTimestamp,
-        consentLgpdVersion: '2026.1',
-        companyId: resolvedCompanyId,
-        empresaId: resolvedCompanyId,
-        empresaName: resolvedEmpresaName,
-        registeredUserId: registeredUid,
-        invitedByUserId: inviteContext?.invitedByUserId,
-        invitedByEmail: inviteContext?.invitedByEmail,
-        inviteToken: inviteContext?.inviteId,
-        registrationSource: inviteContext ? 'link_convite' : 'auto_cadastro',
-        notes: `Cadastrado pelo próprio aluno via ${inviteContext ? `Link de Convite (${resolvedEmpresaName})` : 'Portal de Cadastro'}. Emergência: ${studentForm.emergencyContact || 'Não informado'}.`
-      };
+      try {
+        await registerFirebaseAuthAccount(cleanEmail, studentForm.password, async ({ uid, db: targetDb }) => {
+          const newSystemUser: SystemUser = {
+            id: uid,
+            name: studentForm.name.trim(),
+            email: cleanEmail,
+            role: 'student',
+            phone: studentForm.phone || undefined,
+            active: true,
+            createdAt: today,
+            lastLogin: 'Primeiro acesso',
+            department: `Aluno - ${resolvedEmpresaName}`,
+            permissions: resolveEffectiveStudentPermissions(
+              undefined,
+              empresasClientes.find(emp => emp.id === resolvedCompanyId)?.allowedModules
+            ),
+            companyId: resolvedCompanyId,
+            empresaId: resolvedCompanyId,
+            empresaName: resolvedEmpresaName,
+            invitedByUserId: inviteContext?.invitedByUserId,
+            inviteToken: inviteContext?.inviteId,
+            consentLgpd: true,
+            consentLgpdDate: consentTimestamp,
+            consentLgpdVersion: '2026.1'
+          };
 
-      // Gravação obrigatória nas coleções Firestore 'users', 'system_users' e 'students' com companyId
-      if (auth?.currentUser) {
-        await saveDocToFirestore('users', newSystemUser);
-        await saveDocToFirestore('system_users', newSystemUser);
-        await saveDocToFirestore('students', newStudent);
+          const newStudent: Student = {
+            id: studentId,
+            code: studentCode,
+            name: studentForm.name.trim(),
+            email: cleanEmail,
+            phone: studentForm.phone || '(11) 90000-0000',
+            cpf: studentForm.cpf || '000.000.000-00',
+            birthDate: studentForm.birthDate || '2000-01-01',
+            photo: '',
+            status: 'ativo',
+            planId: matchedPlan?.id || '',
+            planName: matchedPlan?.name || 'Sem Plano Definido',
+            planPrice: matchedPlan ? (Number(matchedPlan.price) || 0) : 0,
+            startDate: today,
+            endDate: nextMonth,
+            dueDate: '10',
+            pendingAmount: 0,
+            consentLgpd: true,
+            consentLgpdDate: consentTimestamp,
+            consentLgpdVersion: '2026.1',
+            companyId: resolvedCompanyId,
+            empresaId: resolvedCompanyId,
+            empresaName: resolvedEmpresaName,
+            registeredUserId: uid,
+            invitedByUserId: inviteContext?.invitedByUserId,
+            invitedByEmail: inviteContext?.invitedByEmail,
+            inviteToken: inviteContext?.inviteId,
+            registrationSource: inviteContext ? 'link_convite' : 'auto_cadastro',
+            notes: `Cadastrado pelo próprio aluno via ${inviteContext ? `Link de Convite (${resolvedEmpresaName})` : 'Portal de Cadastro'}.${studentForm.modality ? ` Modalidade de interesse: ${studentForm.modality}.` : ''} Emergência: ${studentForm.emergencyContact || 'Não informado'}.`
+          };
+
+          await setDoc(doc(targetDb, 'users', uid), sanitizeForFirestore(newSystemUser), { merge: true });
+          await setDoc(doc(targetDb, 'system_users', uid), sanitizeForFirestore(newSystemUser), { merge: true });
+          await setDoc(doc(targetDb, 'students', studentId), sanitizeForFirestore(newStudent), { merge: true });
+
+          await recordCompanyStudentLink({
+            empresaId: resolvedCompanyId,
+            empresaName: resolvedEmpresaName,
+            userId: uid,
+            studentId: newStudent.id,
+            email: cleanEmail,
+            studentName: newStudent.name,
+            inviteId: inviteContext?.inviteId,
+            invitedByUserId: inviteContext?.invitedByUserId,
+            invitedByEmail: inviteContext?.invitedByEmail,
+            firestoreDb: targetDb,
+            isAuthenticated: true
+          });
+
+          builtUser = newSystemUser;
+          builtStudent = newStudent;
+        });
+      } catch (authErr: any) {
+        console.error('Erro ao cadastrar aluno:', authErr);
+        const code = String(authErr?.code || '');
+        if (code.startsWith('auth/')) {
+          setErrorMessage(mapFirebaseAuthError(authErr, 'register'));
+        } else {
+          setErrorMessage('Não foi possível concluir o cadastro. Tente novamente em instantes.');
+        }
+        setIsLoading(false);
+        return;
       }
 
-      saveSystemUsers([...currentUsers, newSystemUser]);
+      if (!builtUser || !builtStudent) {
+        setErrorMessage('Não foi possível concluir o cadastro. Tente novamente em instantes.');
+        setIsLoading(false);
+        return;
+      }
+
+      saveSystemUsers([...currentUsers, builtUser]);
 
       try {
         const savedStudents = localStorage.getItem('vbsport_students');
         const list = savedStudents ? JSON.parse(savedStudents) : [];
-        list.unshift(newStudent);
+        list.unshift(builtStudent);
         localStorage.setItem('vbsport_students', JSON.stringify(list));
       } catch (err) {
         console.error('Erro ao salvar aluno localmente:', err);
       }
 
-      await recordCompanyStudentLink({
-        empresaId: resolvedCompanyId,
-        empresaName: resolvedEmpresaName,
-        userId: registeredUid,
-        studentId: newStudent.id,
-        email: cleanEmail,
-        studentName: newStudent.name,
-        inviteId: inviteContext?.inviteId,
-        invitedByUserId: inviteContext?.invitedByUserId,
-        invitedByEmail: inviteContext?.invitedByEmail
-      });
-
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('glprofit_student_registered_via_link', {
-            detail: { user: newSystemUser, student: newStudent }
+            detail: { user: builtUser, student: builtStudent }
           })
         );
       }
 
-      // Security Audit Log
       logSecurityEvent({
         eventType: 'REGISTER_SUCCESS',
-        userEmail: newSystemUser.email,
-        userName: newSystemUser.name,
+        userEmail: (builtUser as SystemUser).email,
+        userName: (builtUser as SystemUser).name,
         provider: 'email_password',
-        details: `Novo aluno cadastrado (${studentCode}) e vinculado à empresa "${resolvedEmpresaName}" (companyId: ${resolvedCompanyId}, UID: ${registeredUid}).`,
+        details: `Novo aluno cadastrado e vinculado à empresa "${resolvedEmpresaName}".`,
         status: 'success'
       });
 
       setCompletedInfo({
-        user: newSystemUser,
-        student: newStudent,
-        studentName: newSystemUser.name,
+        user: builtUser,
+        student: builtStudent,
+        studentName: (builtUser as SystemUser).name,
         empresaName: resolvedEmpresaName
       });
       setIsCompleted(true);
     } catch (err: any) {
       console.error('Erro ao persistir cadastro do aluno:', err);
-      setErrorMessage(
-        err?.message?.includes('permission')
-          ? 'Permissão negada ao gravar seu cadastro no banco de dados. Verifique os termos LGPD e tente novamente.'
-          : 'Não foi possível finalizar a gravação do cadastro. Tente novamente.'
-      );
+      setErrorMessage('Não foi possível concluir o cadastro. Tente novamente em instantes.');
     } finally {
       setIsLoading(false);
     }
@@ -483,8 +608,12 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
       setErrorMessage('Informe um e-mail válido para o responsável (será usado para login).');
       return;
     }
+    if (isInvalidLink) {
+      setErrorMessage('Este link de cadastro é inválido. Solicite um novo à academia.');
+      return;
+    }
     if (cleanGuardianEmail === 'marinho.gianluca@gmail.com') {
-      setErrorMessage('Este e-mail administrativo foi desativado no sistema.');
+      setErrorMessage('E-mail inválido para cadastro.');
       return;
     }
     if (guardianForm.password.length < 6) {
@@ -509,7 +638,6 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
       return;
     }
 
-    // Advance to Step 2 (Dados do Aluno)
     setGuardianStep(2);
   };
 
@@ -518,6 +646,10 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
     e.preventDefault();
     setErrorMessage(null);
 
+    if (isInvalidLink) {
+      setErrorMessage('Este link de cadastro é inválido. Solicite um novo à academia.');
+      return;
+    }
     if (!dependentStudentForm.name.trim()) {
       setErrorMessage('Informe o nome completo do aluno dependente.');
       return;
@@ -535,22 +667,6 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
     setIsLoading(true);
 
     try {
-      let registeredUid = '';
-      try {
-        const authResult = await registerFirebaseAuthAccount(cleanGuardianEmail, guardianForm.password);
-        registeredUid = authResult.uid;
-      } catch (authErr: any) {
-        setErrorMessage(mapFirebaseAuthError(authErr, 'register'));
-        setIsLoading(false);
-        return;
-      }
-
-      if (!registeredUid) {
-        setErrorMessage('Não foi possível confirmar a criação da sua conta segura no Firebase Auth.');
-        setIsLoading(false);
-        return;
-      }
-
       const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
       const urlCompanyId =
         urlParams?.get('companyId') ||
@@ -565,9 +681,9 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
       const safeFallbackCompanyName =
         gymName && !isLegacyPlaceholderCompanyName(gymName) ? gymName : 'GL PRO FIT';
       const resolvedEmpresaName =
-        (inviteContext?.empresaName && !isLegacyPlaceholderCompanyName(inviteContext.empresaName)
+        inviteContext?.empresaName && !isLegacyPlaceholderCompanyName(inviteContext.empresaName)
           ? inviteContext.empresaName
-          : safeFallbackCompanyName);
+          : safeFallbackCompanyName;
 
       const consentTimestamp = new Date().toISOString();
       const today = consentTimestamp.slice(0, 10);
@@ -575,113 +691,142 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
       const codeNumber = Math.floor(1000 + Math.random() * 9000);
       const studentCode = `GL-${codeNumber}`;
       const nextMonth = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-      // 1. Create Guardian System User (ID = Firebase UID, companyId obrigatório, LGPD explícito, zero senha)
       const currentUsers = getSystemUsers();
-      const newGuardianUser: SystemUser = {
-        id: registeredUid,
-        name: guardianForm.name.trim(),
-        email: cleanGuardianEmail,
-        role: 'aluno',
-        phone: guardianForm.phone,
-        active: true,
-        createdAt: today,
-        lastLogin: 'Primeiro acesso',
-        department: `Responsável (${guardianForm.relationship}) - ${resolvedEmpresaName}`,
-        permissions: ['inicio', 'treinos', 'agenda', 'avaliacoes', 'nutricao', 'bem_estar'],
-        companyId: resolvedCompanyId,
-        empresaId: resolvedCompanyId,
-        empresaName: resolvedEmpresaName,
-        invitedByUserId: inviteContext?.invitedByUserId,
-        inviteToken: inviteContext?.inviteId,
-        consentLgpd: true,
-        consentLgpdDate: consentTimestamp,
-        consentLgpdVersion: '2026.1'
-      };
+      const chosenDependentPlanId = dependentStudentForm.selectedPlanId || inviteContext?.suggestedPlanId || '';
+      const matchedDependentPlan = chosenDependentPlanId
+        ? activeCompanyPlans.find(p => p.id === chosenDependentPlanId)
+        : undefined;
 
-      // 2. Create Student Record (companyId obrigatório + consentLgpd == true)
-      const newStudent: Student = {
-        id: studentId,
-        code: studentCode,
-        name: dependentStudentForm.name.trim(),
-        email: cleanGuardianEmail,
-        phone: guardianForm.phone,
-        cpf: dependentStudentForm.cpfOrDoc || guardianForm.cpf,
-        birthDate: dependentStudentForm.birthDate,
-        photo: '',
-        status: 'ativo',
-        planId: inviteContext?.suggestedPlanId || 'plan-kids',
-        planName: inviteContext?.suggestedPlanName || dependentStudentForm.modality,
-        planPrice: inviteContext?.suggestedPlanPrice ?? 159.90,
-        startDate: today,
-        endDate: nextMonth,
-        dueDate: '10',
-        pendingAmount: 0,
-        consentLgpd: true,
-        consentLgpdDate: consentTimestamp,
-        consentLgpdVersion: '2026.1',
-        companyId: resolvedCompanyId,
-        empresaId: resolvedCompanyId,
-        empresaName: resolvedEmpresaName,
-        registeredUserId: registeredUid,
-        invitedByUserId: inviteContext?.invitedByUserId,
-        invitedByEmail: inviteContext?.invitedByEmail,
-        inviteToken: inviteContext?.inviteId,
-        registrationSource: inviteContext ? 'link_convite' : 'auto_cadastro',
-        notes: `Aluno Menor. RESPONSÁVEL LEGAL: ${guardianForm.name} (${guardianForm.relationship}) - CPF: ${guardianForm.cpf} - Tel: ${guardianForm.phone} - Email: ${cleanGuardianEmail}. Endereço: ${guardianForm.address || 'Não informado'}. Restrições/Saúde: ${dependentStudentForm.medicalNotes || 'Nenhuma restrição relatada'}. Emergência: ${dependentStudentForm.emergencyContact || guardianForm.phone}.`
-      };
+      let builtUser: SystemUser | null = null;
+      let builtStudent: Student | null = null;
 
-      // Gravação obrigatória nas coleções Firestore 'users', 'system_users' e 'students' com companyId
-      if (auth?.currentUser) {
-        await saveDocToFirestore('users', newGuardianUser);
-        await saveDocToFirestore('system_users', newGuardianUser);
-        await saveDocToFirestore('students', newStudent);
+      try {
+        await registerFirebaseAuthAccount(cleanGuardianEmail, guardianForm.password, async ({ uid, db: targetDb }) => {
+          const newGuardianUser: SystemUser = {
+            id: uid,
+            name: guardianForm.name.trim(),
+            email: cleanGuardianEmail,
+            role: 'student',
+            phone: guardianForm.phone,
+            active: true,
+            createdAt: today,
+            lastLogin: 'Primeiro acesso',
+            department: `Responsável (${guardianForm.relationship}) - ${resolvedEmpresaName}`,
+            permissions: resolveEffectiveStudentPermissions(
+              undefined,
+              empresasClientes.find(emp => emp.id === resolvedCompanyId)?.allowedModules
+            ),
+            companyId: resolvedCompanyId,
+            empresaId: resolvedCompanyId,
+            empresaName: resolvedEmpresaName,
+            invitedByUserId: inviteContext?.invitedByUserId,
+            inviteToken: inviteContext?.inviteId,
+            consentLgpd: true,
+            consentLgpdDate: consentTimestamp,
+            consentLgpdVersion: '2026.1'
+          };
+
+          const newStudent: Student = {
+            id: studentId,
+            code: studentCode,
+            name: dependentStudentForm.name.trim(),
+            email: cleanGuardianEmail,
+            phone: guardianForm.phone,
+            cpf: dependentStudentForm.cpfOrDoc || guardianForm.cpf,
+            birthDate: dependentStudentForm.birthDate,
+            photo: '',
+            status: 'ativo',
+            planId: matchedDependentPlan?.id || '',
+            planName: matchedDependentPlan?.name || 'Sem Plano Definido',
+            planPrice: matchedDependentPlan ? (Number(matchedDependentPlan.price) || 0) : 0,
+            startDate: today,
+            endDate: nextMonth,
+            dueDate: '10',
+            pendingAmount: 0,
+            consentLgpd: true,
+            consentLgpdDate: consentTimestamp,
+            consentLgpdVersion: '2026.1',
+            companyId: resolvedCompanyId,
+            empresaId: resolvedCompanyId,
+            empresaName: resolvedEmpresaName,
+            registeredUserId: uid,
+            invitedByUserId: inviteContext?.invitedByUserId,
+            invitedByEmail: inviteContext?.invitedByEmail,
+            inviteToken: inviteContext?.inviteId,
+            registrationSource: inviteContext ? 'link_convite' : 'auto_cadastro',
+            notes: `Aluno Menor. RESPONSÁVEL LEGAL: ${guardianForm.name} (${guardianForm.relationship}) - CPF: ${guardianForm.cpf} - Tel: ${guardianForm.phone} - Email: ${cleanGuardianEmail}. Endereço: ${guardianForm.address || 'Não informado'}.${dependentStudentForm.modality ? ` Modalidade de interesse: ${dependentStudentForm.modality}.` : ''} Restrições/Saúde: ${dependentStudentForm.medicalNotes || 'Nenhuma restrição relatada'}. Emergência: ${dependentStudentForm.emergencyContact || guardianForm.phone}.`
+          };
+
+          await setDoc(doc(targetDb, 'users', uid), sanitizeForFirestore(newGuardianUser), { merge: true });
+          await setDoc(doc(targetDb, 'system_users', uid), sanitizeForFirestore(newGuardianUser), { merge: true });
+          await setDoc(doc(targetDb, 'students', studentId), sanitizeForFirestore(newStudent), { merge: true });
+
+          await recordCompanyStudentLink({
+            empresaId: resolvedCompanyId,
+            empresaName: resolvedEmpresaName,
+            userId: uid,
+            studentId: newStudent.id,
+            email: cleanGuardianEmail,
+            studentName: newStudent.name,
+            inviteId: inviteContext?.inviteId,
+            invitedByUserId: inviteContext?.invitedByUserId,
+            invitedByEmail: inviteContext?.invitedByEmail,
+            firestoreDb: targetDb,
+            isAuthenticated: true
+          });
+
+          builtUser = newGuardianUser;
+          builtStudent = newStudent;
+        });
+      } catch (authErr: any) {
+        console.error('Erro ao cadastrar responsável/aluno:', authErr);
+        const code = String(authErr?.code || '');
+        if (code.startsWith('auth/')) {
+          setErrorMessage(mapFirebaseAuthError(authErr, 'register'));
+        } else {
+          setErrorMessage('Não foi possível concluir o cadastro. Tente novamente em instantes.');
+        }
+        setIsLoading(false);
+        return;
       }
 
-      saveSystemUsers([...currentUsers, newGuardianUser]);
+      if (!builtUser || !builtStudent) {
+        setErrorMessage('Não foi possível concluir o cadastro. Tente novamente em instantes.');
+        setIsLoading(false);
+        return;
+      }
+
+      saveSystemUsers([...currentUsers, builtUser]);
 
       try {
         const savedStudents = localStorage.getItem('vbsport_students');
         const list = savedStudents ? JSON.parse(savedStudents) : [];
-        list.unshift(newStudent);
+        list.unshift(builtStudent);
         localStorage.setItem('vbsport_students', JSON.stringify(list));
       } catch (err) {
         console.error('Erro ao salvar aluno dependente:', err);
       }
 
-      await recordCompanyStudentLink({
-        empresaId: resolvedCompanyId,
-        empresaName: resolvedEmpresaName,
-        userId: registeredUid,
-        studentId: newStudent.id,
-        email: cleanGuardianEmail,
-        studentName: newStudent.name,
-        inviteId: inviteContext?.inviteId,
-        invitedByUserId: inviteContext?.invitedByUserId,
-        invitedByEmail: inviteContext?.invitedByEmail
-      });
-
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('glprofit_student_registered_via_link', {
-            detail: { user: newGuardianUser, student: newStudent }
+            detail: { user: builtUser, student: builtStudent }
           })
         );
       }
 
-      // Security Audit Log
       logSecurityEvent({
         eventType: 'REGISTER_SUCCESS',
-        userEmail: newGuardianUser.email,
-        userName: newGuardianUser.name,
+        userEmail: (builtUser as SystemUser).email,
+        userName: (builtUser as SystemUser).name,
         provider: 'email_password',
-        details: `Responsável [${guardianForm.name}] e aluno dependente [${dependentStudentForm.name}] cadastrados (${studentCode}) na empresa "${resolvedEmpresaName}" (companyId: ${resolvedCompanyId}, UID: ${registeredUid}).`,
+        details: `Responsável e aluno dependente cadastrados na empresa "${resolvedEmpresaName}".`,
         status: 'success'
       });
 
       setCompletedInfo({
-        user: newGuardianUser,
-        student: newStudent,
+        user: builtUser,
+        student: builtStudent,
         studentName: dependentStudentForm.name,
         guardianName: guardianForm.name,
         empresaName: resolvedEmpresaName
@@ -689,11 +834,7 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
       setIsCompleted(true);
     } catch (err: any) {
       console.error('Erro ao persistir cadastro do responsável e aluno:', err);
-      setErrorMessage(
-        err?.message?.includes('permission')
-          ? 'Permissão negada ao gravar o cadastro no banco de dados. Verifique o termo LGPD e tente novamente.'
-          : 'Não foi possível concluir a gravação do cadastro. Tente novamente.'
-      );
+      setErrorMessage('Não foi possível concluir o cadastro. Tente novamente em instantes.');
     } finally {
       setIsLoading(false);
     }
@@ -883,7 +1024,14 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
                 Escolha abaixo se o cadastro é para você mesmo ou se você é o responsável legal pelo aluno.
               </p>
 
-              {inviteContext && (
+              {isInvalidLink && (
+                <div className="mt-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 flex items-center gap-3 text-rose-400 text-xs font-semibold">
+                  <AlertCircle className="w-5 h-5 shrink-0 text-rose-500" />
+                  <span>Este link de cadastro é inválido. Solicite um novo à academia.</span>
+                </div>
+              )}
+
+              {!isInvalidLink && !isValidatingLink && inviteContext && (
                 <div className={`mt-4 rounded-2xl border p-3.5 flex items-center gap-3 ${
                   isDarkMode
                     ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
@@ -1210,29 +1358,56 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
                       />
                     </div>
 
-                    {/* Modalidade de Interesse */}
+                    {/* Plano / Modalidade de Interesse */}
                     <div>
                       <label className="block text-xs font-semibold text-zinc-400 mb-1.5">
-                        Modalidade Principal de Treino
+                        Plano de Interesse (Opcional)
                       </label>
                       <select
-                        value={studentForm.modality}
-                        onChange={(e) => setStudentForm({ ...studentForm, modality: e.target.value })}
+                        value={studentForm.selectedPlanId}
+                        onChange={(e) => setStudentForm({ ...studentForm, selectedPlanId: e.target.value })}
                         className={`w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm transition-colors focus:outline-hidden ${
                           isDarkMode
                             ? 'bg-[#15151c] border border-[#2e2e3a] text-white focus:border-blue-500'
                             : 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-blue-600'
                         }`}
                       >
-                        <option value="Musculação & Cardio">Musculação & Cardio</option>
-                        <option value="Futevôlei & Areia">Futevôlei & Areia</option>
-                        <option value="Natação Adulto">Natação Adulto</option>
-                        <option value="Boxe & Artes Marciais">Boxe & Artes Marciais</option>
-                        <option value="Cross Training">Cross Training</option>
-                        <option value="Pilates & Postural">Pilates & Postural</option>
-                        <option value="Plano Completo All-Inclusive">Plano Completo All-Inclusive</option>
+                        <option value="">
+                          {activeCompanyPlans.length === 0
+                            ? 'Sem plano definido (cadastrado manualmente pela academia)'
+                            : 'Sem plano definido (escolher posteriormente na academia)'}
+                        </option>
+                        {activeCompanyPlans.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — R$ {Number(p.price || 0).toFixed(2)} ({p.billingCycle || p.tipo || 'mensal'})
+                          </option>
+                        ))}
                       </select>
                     </div>
+
+                    {activeCompanyModalities.length > 0 && (
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-zinc-400 mb-1.5">
+                          Modalidade de Interesse (Opcional)
+                        </label>
+                        <select
+                          value={studentForm.modality}
+                          onChange={(e) => setStudentForm({ ...studentForm, modality: e.target.value })}
+                          className={`w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm transition-colors focus:outline-hidden ${
+                            isDarkMode
+                              ? 'bg-[#15151c] border border-[#2e2e3a] text-white focus:border-blue-500'
+                              : 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-blue-600'
+                          }`}
+                        >
+                          <option value="">A definir na unidade</option>
+                          {activeCompanyModalities.map((m) => (
+                            <option key={m.id} value={m.nome}>
+                              {m.nome}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
 
                   {/* Contato de Emergência */}
@@ -1279,7 +1454,7 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
                   <div className="pt-3">
                     <button
                       type="submit"
-                      disabled={isLoading}
+                      disabled={isLoading || isInvalidLink}
                       className="w-full py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-900/30 active:scale-[0.99] disabled:opacity-70"
                     >
                       {isLoading ? (
@@ -1531,7 +1706,8 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
                       <div className="pt-3">
                         <button
                           type="submit"
-                          className="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/30 active:scale-[0.99]"
+                          disabled={isInvalidLink}
+                          className="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/30 active:scale-[0.99] disabled:opacity-70"
                         >
                           <span>Avançar para o Cadastro do Aluno</span>
                           <ArrowRight className="w-4 h-4" />
@@ -1617,28 +1793,56 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
                           />
                         </div>
 
-                        {/* Modalidade / Categoria */}
+                        {/* Plano / Modalidade Desejada */}
                         <div>
                           <label className="block text-xs font-semibold text-zinc-400 mb-1.5">
-                            Modalidade / Turma Desejada
+                            Plano de Interesse (Opcional)
                           </label>
                           <select
-                            value={dependentStudentForm.modality}
-                            onChange={(e) => setDependentStudentForm({ ...dependentStudentForm, modality: e.target.value })}
+                            value={dependentStudentForm.selectedPlanId}
+                            onChange={(e) => setDependentStudentForm({ ...dependentStudentForm, selectedPlanId: e.target.value })}
                             className={`w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm transition-colors focus:outline-hidden ${
                               isDarkMode
                                 ? 'bg-[#15151c] border border-[#2e2e3a] text-white focus:border-blue-500'
                                 : 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-blue-600'
                             }`}
                           >
-                            <option value="Natação Infantil & Bebês">Natação Infantil & Bebês</option>
-                            <option value="Judô / Jiu-Jitsu Kids">Judô / Jiu-Jitsu Kids</option>
-                            <option value="Futevôlei & Areia Juvenil">Futevôlei & Areia Juvenil</option>
-                            <option value="Musculação Juvenil (A partir de 14 anos)">Musculação Juvenil (14+ anos)</option>
-                            <option value="Balé & Dança Infantil">Balé & Dança Infantil</option>
-                            <option value="Funcional Kids & Coordenação">Funcional Kids & Coordenação</option>
+                            <option value="">
+                              {activeCompanyPlans.length === 0
+                                ? 'Sem plano definido (definido manualmente pela academia)'
+                                : 'Sem plano definido (escolher posteriormente na academia)'}
+                            </option>
+                            {activeCompanyPlans.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} — R$ {Number(p.price || 0).toFixed(2)} ({p.billingCycle || p.tipo || 'mensal'})
+                              </option>
+                            ))}
                           </select>
                         </div>
+
+                        {activeCompanyModalities.length > 0 && (
+                          <div className="sm:col-span-2">
+                            <label className="block text-xs font-semibold text-zinc-400 mb-1.5">
+                              Modalidade / Turma Desejada (Opcional)
+                            </label>
+                            <select
+                              value={dependentStudentForm.modality}
+                              onChange={(e) => setDependentStudentForm({ ...dependentStudentForm, modality: e.target.value })}
+                              className={`w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm transition-colors focus:outline-hidden ${
+                                isDarkMode
+                                  ? 'bg-[#15151c] border border-[#2e2e3a] text-white focus:border-blue-500'
+                                  : 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-blue-600'
+                              }`}
+                            >
+                              <option value="">A definir na unidade</option>
+                              {activeCompanyModalities.map((m) => (
+                                <option key={m.id} value={m.nome}>
+                                  {m.nome}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                       </div>
 
                       {/* Informações de Saúde / Observações Médicas */}
@@ -1716,7 +1920,7 @@ export const CadastroPage: React.FC<CadastroPageProps> = ({
 
                         <button
                           type="submit"
-                          disabled={isLoading}
+                          disabled={isLoading || isInvalidLink}
                           className="flex-1 py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/30 active:scale-[0.99] disabled:opacity-70"
                         >
                           {isLoading ? (

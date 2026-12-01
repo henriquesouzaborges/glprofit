@@ -19,6 +19,10 @@ import {
   Check
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface TestesSaltoViewProps {
   student: Student;
@@ -31,7 +35,7 @@ export const TestesSaltoView: React.FC<TestesSaltoViewProps> = ({ student, onSav
   const STORAGE_KEY = `glprofit_testes_salto_${student?.id || 'default'}`;
 
   const [evaluationDate, setEvaluationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [evaluatorName, setEvaluatorName] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [evaluatorName, setEvaluatorName] = useState('Avaliador Responsável');
   const [studentWeight, setStudentWeight] = useState<number>(() => initialWeightKg || 75);
 
   useEffect(() => {
@@ -66,37 +70,45 @@ export const TestesSaltoView: React.FC<TestesSaltoViewProps> = ({ student, onSav
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Carrega do localStorage
+  // Carrega do localStorage e sincroniza com Firestore
   useEffect(() => {
+    const applyParsed = (parsed: any) => {
+      if (!parsed) return;
+      if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
+      if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
+      if (initialWeightKg !== undefined && initialWeightKg > 0) {
+        setStudentWeight(initialWeightKg);
+      } else if (parsed.studentWeight) {
+        setStudentWeight(parsed.studentWeight);
+      }
+      if (parsed.cmjT1 !== undefined) setCmjT1(parsed.cmjT1);
+      if (parsed.cmjT2 !== undefined) setCmjT2(parsed.cmjT2);
+      if (parsed.cmjT3 !== undefined) setCmjT3(parsed.cmjT3);
+      if (parsed.sjT1 !== undefined) setSjT1(parsed.sjT1);
+      if (parsed.sjT2 !== undefined) setSjT2(parsed.sjT2);
+      if (parsed.sjT3 !== undefined) setSjT3(parsed.sjT3);
+      if (parsed.dropBoxHeight !== undefined) setDropBoxHeight(parsed.dropBoxHeight);
+      if (parsed.dropJumpHeight !== undefined) setDropJumpHeight(parsed.dropJumpHeight);
+      if (parsed.contactTimeMs !== undefined) setContactTimeMs(parsed.contactTimeMs);
+      if (parsed.unipodalRight !== undefined) setUnipodalRight(parsed.unipodalRight);
+      if (parsed.unipodalLeft !== undefined) setUnipodalLeft(parsed.unipodalLeft);
+      if (parsed.broadJumpDistance !== undefined) setBroadJumpDistance(parsed.broadJumpDistance);
+      if (parsed.clinicalNotes) setClinicalNotes(parsed.clinicalNotes);
+    };
+
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
-        if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
-        if (initialWeightKg !== undefined && initialWeightKg > 0) {
-          setStudentWeight(initialWeightKg);
-        } else if (parsed.studentWeight) {
-          setStudentWeight(parsed.studentWeight);
-        }
-        if (parsed.cmjT1 !== undefined) setCmjT1(parsed.cmjT1);
-        if (parsed.cmjT2 !== undefined) setCmjT2(parsed.cmjT2);
-        if (parsed.cmjT3 !== undefined) setCmjT3(parsed.cmjT3);
-        if (parsed.sjT1 !== undefined) setSjT1(parsed.sjT1);
-        if (parsed.sjT2 !== undefined) setSjT2(parsed.sjT2);
-        if (parsed.sjT3 !== undefined) setSjT3(parsed.sjT3);
-        if (parsed.dropBoxHeight !== undefined) setDropBoxHeight(parsed.dropBoxHeight);
-        if (parsed.dropJumpHeight !== undefined) setDropJumpHeight(parsed.dropJumpHeight);
-        if (parsed.contactTimeMs !== undefined) setContactTimeMs(parsed.contactTimeMs);
-        if (parsed.unipodalRight !== undefined) setUnipodalRight(parsed.unipodalRight);
-        if (parsed.unipodalLeft !== undefined) setUnipodalLeft(parsed.unipodalLeft);
-        if (parsed.broadJumpDistance !== undefined) setBroadJumpDistance(parsed.broadJumpDistance);
-        if (parsed.clinicalNotes) setClinicalNotes(parsed.clinicalNotes);
-      }
+      if (saved) applyParsed(JSON.parse(saved));
     } catch {
       // Ignora erro de parse
     }
-  }, [STORAGE_KEY]);
+
+    const unsub = subscribeAssessmentSubRecord('testes_salto', student?.id || '', applyParsed, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY
+    });
+    return () => unsub();
+  }, [STORAGE_KEY, student?.id, student?.companyId, student?.empresaId]);
 
   // Cálculos de Melhores Marcas
   const bestCmj = Math.max(cmjT1 || 0, cmjT2 || 0, cmjT3 || 0);
@@ -245,7 +257,9 @@ export const TestesSaltoView: React.FC<TestesSaltoViewProps> = ({ student, onSav
       savedAt: new Date().toISOString()
     };
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    void saveAssessmentSubRecord('testes_salto', student, payload, {
+      localStorageKey: STORAGE_KEY
+    });
     if (onSave) onSave(payload);
 
     setSavedSuccess(true);

@@ -13,7 +13,7 @@ import {
   TrendingUp,
   Sparkles
 } from 'lucide-react';
-import { Student, FinancialTransaction, Lead, ClassSession, WorkoutPlan } from '../../types';
+import { Student, FinancialTransaction, Lead, ClassSession, WorkoutPlan, CrmAutomation, CompanyGoal, CompanyLocation } from '../../types';
 import { CrmDashboard } from './dashboards/CrmDashboard';
 import { GerencialDashboard } from './dashboards/GerencialDashboard';
 import { ClientesDashboard } from './dashboards/ClientesDashboard';
@@ -38,6 +38,9 @@ interface DashboardsTabProps {
   leads?: Lead[];
   classes?: ClassSession[];
   workouts?: WorkoutPlan[];
+  automations?: CrmAutomation[];
+  goals?: CompanyGoal[];
+  locations?: CompanyLocation[];
   subTab?: DashboardSubTab;
   onSubTabChange?: (subTab: DashboardSubTab) => void;
   onNavigateToTab: (tab: string) => void;
@@ -49,6 +52,9 @@ export const DashboardsTab: React.FC<DashboardsTabProps> = ({
   leads = [],
   classes = [],
   workouts = [],
+  automations = [],
+  goals = [],
+  locations = [],
   subTab,
   onSubTabChange,
   onNavigateToTab
@@ -121,6 +127,9 @@ export const DashboardsTab: React.FC<DashboardsTabProps> = ({
           <GerencialDashboard 
             students={students}
             transactions={transactions}
+            classes={classes}
+            goals={goals}
+            locations={locations}
             onNavigateToTab={onNavigateToTab} 
           />
         )}
@@ -158,6 +167,7 @@ export const DashboardsTab: React.FC<DashboardsTabProps> = ({
           <WhatsappDashboard 
             leads={leads}
             students={students}
+            automationsCount={automations.filter(a => a.active).length}
             onNavigateToTab={onNavigateToTab} 
           />
         )}

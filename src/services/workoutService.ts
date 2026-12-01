@@ -6,14 +6,14 @@
 
 import { WorkoutPlan, ExerciseCatalogItem, ExerciseLoadLog } from '../types';
 import { INITIAL_WORKOUTS } from '../mockData';
-import { EXERCISE_CATALOG, INITIAL_LOAD_LOGS } from '../components/tabs/treino/exerciseDatabase';
-import { USE_REAL_DATABASE } from '../lib/db';
+import { EXERCISE_CATALOG } from '../components/tabs/treino/exerciseDatabase';
 
 const WORKOUTS_KEY = 'vbsport_workouts';
 const EXERCISES_KEY = 'vbsport_exercises_catalog';
-const LOAD_HISTORY_KEY = 'vbsport_load_history';
+export const LOAD_HISTORY_KEY = 'vbsport_load_history';
 
 const WORKOUTS_UPDATED_EVENT = 'gl_pro_fit_workouts_updated';
+export const LOAD_HISTORY_UPDATED_EVENT = 'gl_pro_fit_load_history_updated';
 
 class WorkoutService {
   /**
@@ -83,29 +83,63 @@ class WorkoutService {
   }
 
   /**
-   * Registra histórico de carga para um exercício (Progressão de Carga)
+   * Registra um único histórico de carga para um exercício
    */
   async recordLoadProgress(record: Omit<ExerciseLoadLog, 'id'>): Promise<ExerciseLoadLog> {
     const history = this.getLoadHistory();
     const newRecord: ExerciseLoadLog = {
       ...record,
-      id: `load-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`
+      id: `load-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`
     };
 
-    const updated = [newRecord, ...history];
+    const updated = [...history, newRecord];
     localStorage.setItem(LOAD_HISTORY_KEY, JSON.stringify(updated));
 
-    import('./firebaseDbService').then(({ syncCollectionToFirestore }) => {
-      syncCollectionToFirestore('exercise_load_history', [newRecord]);
+    import('./firebaseDbService').then(({ saveDocToFirestore }) => {
+      saveDocToFirestore('exercise_load_history', newRecord).catch(err => {
+        console.warn('Sync exercise load history to firestore skipped:', err);
+      });
     }).catch(err => {
       console.warn('Sync exercise load history to firestore skipped:', err);
     });
 
+    window.dispatchEvent(new CustomEvent(LOAD_HISTORY_UPDATED_EVENT));
     return newRecord;
   }
 
   /**
-   * Obtém o histórico de carga de um aluno
+   * Registra em lote as cargas reais executadas ao concluir um Treino do Dia
+   */
+  async recordCompletedWorkoutLogs(records: ExerciseLoadLog[]): Promise<ExerciseLoadLog[]> {
+    const validRecords = records.filter(
+      r => r && r.id && r.studentId && r.exerciseName && Number(r.weightKg) > 0
+    );
+    if (validRecords.length === 0) return [];
+
+    const existing = this.getLoadHistory();
+    const map = new Map<string, ExerciseLoadLog>();
+    existing.forEach(item => {
+      if (item?.id) map.set(item.id, item);
+    });
+    validRecords.forEach(item => {
+      map.set(item.id, item);
+    });
+
+    const merged = Array.from(map.values());
+    localStorage.setItem(LOAD_HISTORY_KEY, JSON.stringify(merged));
+
+    import('./firebaseDbService').then(({ syncCollectionToFirestore }) => {
+      syncCollectionToFirestore('exercise_load_history', validRecords);
+    }).catch(err => {
+      console.warn('Sync exercise load history batch to firestore skipped:', err);
+    });
+
+    window.dispatchEvent(new CustomEvent(LOAD_HISTORY_UPDATED_EVENT));
+    return validRecords;
+  }
+
+  /**
+   * Obtém o histórico REAL de carga concluída de um aluno (sem baselines fictícios)
    */
   getLoadHistory(studentId?: string, exerciseName?: string): ExerciseLoadLog[] {
     try {
@@ -114,6 +148,9 @@ class WorkoutService {
         const parsed: ExerciseLoadLog[] = JSON.parse(stored);
         if (Array.isArray(parsed)) {
           return parsed.filter(item => {
+            if (!item || (item as any).isBaseline || String(item.id || '').startsWith('prescribed-base-')) {
+              return false;
+            }
             if (studentId && item.studentId !== studentId) return false;
             if (exerciseName && item.exerciseName.toLowerCase() !== exerciseName.toLowerCase()) return false;
             return true;
@@ -123,14 +160,7 @@ class WorkoutService {
     } catch (e) {
       console.error('[workoutService] Erro ao ler histórico de carga:', e);
     }
-    
-    // Fallback: extrai do dicionário INITIAL_LOAD_LOGS
-    const flattenedLogs = Object.values(INITIAL_LOAD_LOGS).flat() as ExerciseLoadLog[];
-    return flattenedLogs.filter(item => {
-      if (studentId && item.studentId !== studentId) return false;
-      if (exerciseName && item.exerciseName.toLowerCase() !== exerciseName.toLowerCase()) return false;
-      return true;
-    });
+    return [];
   }
 
   /**

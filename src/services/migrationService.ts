@@ -438,8 +438,8 @@ function parseLocalTextData(
           phone,
           email,
           status: 'ativo',
-          planName: obj['plano'] || 'Plano Mensal',
-          planPrice: parseFloat((obj['valor'] || obj['preco'] || '120').replace(/[^\d.,]/g, '').replace(',', '.')) || 120,
+          planName: obj['plano'] || 'Sem Plano Definido',
+          planPrice: (obj['valor'] || obj['preco']) ? (parseFloat((obj['valor'] || obj['preco']).replace(/[^\d.,]/g, '').replace(',', '.')) || 0) : 0,
           matchedStudentId: matched?.id,
           matchedStudentName: matched?.name,
           selected: true

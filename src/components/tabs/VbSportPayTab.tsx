@@ -20,6 +20,7 @@ interface VbSportPayTabProps {
   paymentLinks?: PaymentLink[];
   students?: Student[];
   plans?: Plan[];
+  companyId?: string;
   onAddPaymentLink?: (link: PaymentLink) => void;
   onAddRecurringCharge?: (charge: PayRecurringCharge) => void;
   onCancelRecurring?: (id: string) => void;
@@ -29,24 +30,43 @@ interface VbSportPayTabProps {
 
 const PIX_STORAGE_KEY = 'glprofit_pay_pix_config';
 
+function sanitizeExternalHttpUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return null;
+}
+
 export const VbSportPayTab: React.FC<VbSportPayTabProps> = ({
   recurringCharges = [],
   paymentLinks = [],
   students = [],
   plans = [],
+  companyId,
   onAddPaymentLink,
   onAddRecurringCharge
 }) => {
+  const effectiveCompanyId = (companyId || '').trim();
+  const pixDocId = effectiveCompanyId && effectiveCompanyId !== 'matriz-gl-pro-fit'
+    ? `pay_pix_config_${effectiveCompanyId}`
+    : (effectiveCompanyId ? `pay_pix_config_${effectiveCompanyId}` : 'pay_pix_config');
+  const pixStorageKey = effectiveCompanyId ? `${PIX_STORAGE_KEY}_${effectiveCompanyId}` : PIX_STORAGE_KEY;
+
   const [activeTab, setActiveTab] = useState<'recorrencia' | 'links' | 'pix'>('recorrencia');
   const [showNewLinkModal, setShowNewLinkModal] = useState(false);
   const [showNewRecurModal, setShowNewRecurModal] = useState(false);
   const [showPixModal, setShowPixModal] = useState(false);
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
 
-  // PIX key state (persisted in Firestore system_settings/pay_pix_config & localStorage)
+  // PIX key state (persisted in tenant-scoped Firestore system_settings & localStorage)
   const [pixKeyVal, setPixKeyVal] = useState(() => {
     try {
-      const saved = localStorage.getItem(PIX_STORAGE_KEY);
+      const saved = localStorage.getItem(pixStorageKey);
       if (saved) return JSON.parse(saved).pixKey || '';
     } catch {
       // ignore storage errors
@@ -55,7 +75,7 @@ export const VbSportPayTab: React.FC<VbSportPayTabProps> = ({
   });
   const [pixBankInfo, setPixBankInfo] = useState(() => {
     try {
-      const saved = localStorage.getItem(PIX_STORAGE_KEY);
+      const saved = localStorage.getItem(pixStorageKey);
       if (saved) return JSON.parse(saved).pixBank || '';
     } catch {
       // ignore storage errors
@@ -84,7 +104,19 @@ export const VbSportPayTab: React.FC<VbSportPayTabProps> = ({
   };
 
   useEffect(() => {
-    const ref = doc(db, 'system_settings', 'pay_pix_config');
+    setPixKeyVal('');
+    setPixBankInfo('');
+    try {
+      const saved = localStorage.getItem(pixStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        setPixKeyVal(parsed.pixKey || '');
+        setPixBankInfo(parsed.pixBank || '');
+      }
+    } catch {
+      // ignore
+    }
+    const ref = doc(db, 'system_settings', pixDocId);
     const unsub = onSnapshot(
       ref,
       (snap) => {
@@ -93,7 +125,7 @@ export const VbSportPayTab: React.FC<VbSportPayTabProps> = ({
           if (typeof data.pixKey === 'string') setPixKeyVal(data.pixKey);
           if (typeof data.pixBank === 'string') setPixBankInfo(data.pixBank);
           try {
-            localStorage.setItem(PIX_STORAGE_KEY, JSON.stringify({ pixKey: data.pixKey || '', pixBank: data.pixBank || '' }));
+            localStorage.setItem(pixStorageKey, JSON.stringify({ pixKey: data.pixKey || '', pixBank: data.pixBank || '' }));
           } catch {
             // ignore storage errors
           }
@@ -104,7 +136,7 @@ export const VbSportPayTab: React.FC<VbSportPayTabProps> = ({
       }
     );
     return () => unsub();
-  }, []);
+  }, [pixDocId, pixStorageKey]);
 
   useEffect(() => {
     if (!recurStudentId && students.length > 0) {
@@ -136,12 +168,17 @@ export const VbSportPayTab: React.FC<VbSportPayTabProps> = ({
       setLinkError('Preencha o título e o link real de pagamento gerado no banco.');
       return;
     }
+    const safeUrl = sanitizeExternalHttpUrl(linkRealUrl);
+    if (!safeUrl) {
+      setLinkError('Informe uma URL válida iniciada por https:// ou http://.');
+      return;
+    }
     setLinkError(null);
     const newL: PaymentLink = {
       id: `pl-${Date.now()}`,
       title: linkTitle.trim(),
       amount: Number(linkAmount) || 0,
-      url: linkRealUrl.trim(),
+      url: safeUrl,
       planOrProductName: linkPlan || 'Cobrança Avulsa',
       expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toLocaleDateString('pt-BR'),
       status: 'ativo',
@@ -190,16 +227,17 @@ export const VbSportPayTab: React.FC<VbSportPayTabProps> = ({
     setPixKeyVal(cleanKey);
     setPixBankInfo(cleanBank);
     try {
-      localStorage.setItem(PIX_STORAGE_KEY, JSON.stringify({ pixKey: cleanKey, pixBank: cleanBank }));
+      localStorage.setItem(pixStorageKey, JSON.stringify({ pixKey: cleanKey, pixBank: cleanBank }));
       await saveDocToFirestore('system_settings', {
-        id: 'pay_pix_config',
+        id: pixDocId,
+        ...(effectiveCompanyId ? { companyId: effectiveCompanyId } : {}),
         pixKey: cleanKey,
         pixBank: cleanBank,
         updatedAt: new Date().toISOString()
       });
       showToast('Chave PIX vinculada e sincronizada com o banco de dados!');
     } catch {
-      showToast('Chave PIX salva localmente; falha ao sincronizar com o Firestore.');
+      showToast('Chave PIX salva localmente; não conseguimos sincronizar com a nuvem agora.');
     }
     setShowPixModal(false);
   };
@@ -482,14 +520,18 @@ export const VbSportPayTab: React.FC<VbSportPayTabProps> = ({
                       <Copy className="h-3.5 w-3.5" />
                       {copiedLink === link.url ? 'Copiado!' : 'Copiar Link'}
                     </button>
-                    <a
-                      href={link.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center gap-1 text-xs font-bold text-slate-600 hover:text-slate-900"
-                    >
-                      Abrir Link <ExternalLink className="h-3 w-3" />
-                    </a>
+                    {sanitizeExternalHttpUrl(link.url) ? (
+                      <a
+                        href={sanitizeExternalHttpUrl(link.url)!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1 text-xs font-bold text-slate-600 hover:text-slate-900"
+                      >
+                        Abrir Link <ExternalLink className="h-3 w-3" />
+                      </a>
+                    ) : (
+                      <span className="text-xs font-semibold text-rose-600">Link inválido</span>
+                    )}
                   </div>
                 </div>
               ))}

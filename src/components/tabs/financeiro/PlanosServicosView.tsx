@@ -10,15 +10,17 @@ import {
   Sparkles,
   AlertTriangle
 } from 'lucide-react';
-import { Plan } from '../../../types';
+import { Plan, CompanyService, ServiceCategory } from '../../../types';
 import { formatCurrency } from '../../../utils';
 import { onAuthStateChanged } from 'firebase/auth';
+import { where } from 'firebase/firestore';
 import {
   auth,
   subscribeToFirestoreCollection,
   saveDocToFirestore,
   deleteDocFromFirestore
 } from '../../../services/firebaseDbService';
+import { buildAuditFieldsForCreate, buildAuditFieldsForUpdate, generateCadastroId } from '../../../services/cadastrosService';
 
 export interface ServiceItem {
   id: string;
@@ -26,10 +28,18 @@ export interface ServiceItem {
   price: number;
   category: string;
   description: string;
+  companyId?: string;
+  empresaId?: string;
+  source?: 'company_service' | 'legacy_additional';
 }
 
 interface PlanosServicosViewProps {
   plans?: Plan[];
+  companyServices?: CompanyService[];
+  companyId?: string;
+  actorId?: string;
+  onSaveService?: (service: CompanyService) => Promise<void> | void;
+  onDeleteService?: (serviceId: string) => Promise<void> | void;
   onAddPlan?: (plan: Plan) => void;
   onUpdatePlan?: (plan: Plan) => void;
   onDeletePlan?: (id: string) => void;
@@ -39,6 +49,11 @@ const SERVICES_STORAGE_KEY = 'glprofit_additional_services';
 
 export const PlanosServicosView: React.FC<PlanosServicosViewProps> = ({
   plans = [],
+  companyServices = [],
+  companyId,
+  actorId = 'system',
+  onSaveService,
+  onDeleteService,
   onAddPlan,
   onUpdatePlan,
   onDeletePlan
@@ -47,13 +62,17 @@ export const PlanosServicosView: React.FC<PlanosServicosViewProps> = ({
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
   const [confirmDeletePlanId, setConfirmDeletePlanId] = useState<string | null>(null);
 
-  // Services state — strictly loaded from Firestore / localStorage (Zero-Mock)
-  const [services, setServices] = useState<ServiceItem[]>(() => {
+  // Services state — strictly tenant-scoped and loaded from Firestore / companyServices (Zero-Mock)
+  const [legacyServices, setLegacyServices] = useState<ServiceItem[]>(() => {
     try {
       const saved = localStorage.getItem(SERVICES_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        return Array.isArray(parsed) ? parsed : [];
+        if (!Array.isArray(parsed)) return [];
+        if (companyId) {
+          return parsed.filter((s: any) => (s.companyId || s.empresaId) === companyId);
+        }
+        return parsed;
       }
     } catch {
       // ignore storage errors
@@ -92,29 +111,54 @@ export const PlanosServicosView: React.FC<PlanosServicosViewProps> = ({
         unsubCol = null;
       }
       if (!fbUser) return;
+      const constraints = companyId ? [where('companyId', '==', companyId)] : undefined;
       unsubCol = subscribeToFirestoreCollection<ServiceItem>(
         'additional_services',
         (data) => {
-          setServices(data);
+          const scoped = companyId
+            ? data.filter((s) => (s.companyId || s.empresaId) === companyId)
+            : data;
+          setLegacyServices(scoped);
           setServicesSyncError(null);
           try {
-            localStorage.setItem(SERVICES_STORAGE_KEY, JSON.stringify(data));
+            localStorage.setItem(SERVICES_STORAGE_KEY, JSON.stringify(scoped));
           } catch {
             // ignore storage errors
           }
         },
         undefined,
         (err) => {
-          const msg = err instanceof Error ? err.message : String(err);
-          setServicesSyncError(`Erro ao sincronizar serviços no Firestore: ${msg}`);
-        }
+          console.error('[PlanosServicos] Erro de sincronização em segundo plano:', err);
+          setServicesSyncError('Não conseguimos carregar os serviços agora. Verifique sua conexão.');
+        },
+        constraints
       );
     });
     return () => {
       unsubAuth();
       if (unsubCol) unsubCol();
     };
-  }, []);
+  }, [companyId]);
+
+  const services = React.useMemo<ServiceItem[]>(() => {
+    const mappedCompanyServices: ServiceItem[] = companyServices
+      .filter((s) => s.ativo !== false)
+      .map((s) => ({
+        id: s.id,
+        name: s.nome,
+        price: Number(s.precoBase) || 0,
+        category: s.categoria || 'outro',
+        description: s.descricao || `${s.unidadeCobranca}${s.quantidadePacote ? ` (${s.quantidadePacote}x)` : ''}`,
+        companyId: s.companyId,
+        empresaId: s.empresaId,
+        source: 'company_service' as const
+      }));
+    const existingIds = new Set(mappedCompanyServices.map((s) => s.id));
+    const filteredLegacy = legacyServices
+      .filter((ls) => !existingIds.has(ls.id) && (!companyId || (ls.companyId || ls.empresaId) === companyId))
+      .map((ls) => ({ ...ls, source: 'legacy_additional' as const }));
+    return [...mappedCompanyServices, ...filteredLegacy];
+  }, [companyServices, legacyServices, companyId]);
 
   const handleOpenNewPlan = () => {
     setEditingPlan(null);
@@ -173,22 +217,68 @@ export const PlanosServicosView: React.FC<PlanosServicosViewProps> = ({
     e.preventDefault();
     if (!srvName.trim()) return;
 
+    const mapCategory = (raw: string): ServiceCategory => {
+      const normalized = raw.trim().toLowerCase();
+      if (normalized.includes('personal')) return 'personal';
+      if (normalized.includes('aval')) return 'avaliacao';
+      if (normalized.includes('nutri')) return 'consulta_nutricional';
+      if (normalized.includes('loca')) return 'locacao';
+      if (normalized.includes('day') || normalized.includes('diar') || normalized.includes('diár')) return 'day_use';
+      return 'outro';
+    };
+
+    if (onSaveService && (!editingService || editingService.source !== 'legacy_additional')) {
+      const existingCompanySrv = editingService
+        ? companyServices.find((cs) => cs.id === editingService.id)
+        : undefined;
+      const ctx = { companyId: companyId || 'matriz-gl-pro-fit', actorId };
+      const audit = existingCompanySrv
+        ? buildAuditFieldsForUpdate(existingCompanySrv, ctx)
+        : buildAuditFieldsForCreate(ctx, true);
+
+      const nextCompanyService: CompanyService = {
+        ...(existingCompanySrv || {}),
+        id: existingCompanySrv?.id || generateCadastroId('srv'),
+        nome: srvName.trim(),
+        categoria: existingCompanySrv?.categoria || mapCategory(srvCategory),
+        precoBase: Number(srvPrice) || 0,
+        unidadeCobranca: existingCompanySrv?.unidadeCobranca || 'unico',
+        exigeProfessor: existingCompanySrv?.exigeProfessor ?? false,
+        descricao: srvDesc.trim() || undefined,
+        ...audit,
+        companyId: companyId || existingCompanySrv?.companyId,
+        empresaId: companyId || existingCompanySrv?.empresaId,
+      };
+
+      try {
+        await onSaveService(nextCompanyService);
+        showToast(existingCompanySrv ? `Serviço "${nextCompanyService.nome}" atualizado!` : `Serviço "${nextCompanyService.nome}" cadastrado!`);
+      } catch {
+        setServicesSyncError('Não conseguimos salvar o serviço agora. Verifique sua conexão.');
+      }
+      setShowServiceModal(false);
+      setEditingService(null);
+      return;
+    }
+
     if (editingService) {
       const updated: ServiceItem = {
         ...editingService,
         name: srvName.trim(),
         price: Number(srvPrice) || 0,
         category: srvCategory.trim() || 'Serviços Especiais',
-        description: srvDesc.trim()
+        description: srvDesc.trim(),
+        companyId: companyId || editingService.companyId,
+        empresaId: companyId || editingService.empresaId
       };
-      const next = services.map(s => s.id === editingService.id ? updated : s);
-      setServices(next);
+      const next = legacyServices.map(s => s.id === editingService.id ? updated : s);
+      setLegacyServices(next);
       try {
         localStorage.setItem(SERVICES_STORAGE_KEY, JSON.stringify(next));
         await saveDocToFirestore('additional_services', updated);
-        showToast(`Serviço "${updated.name}" atualizado no Firestore!`);
+        showToast(`Serviço "${updated.name}" atualizado!`);
       } catch {
-        setServicesSyncError('Falha ao salvar alterações do serviço no Firestore.');
+        setServicesSyncError('Não conseguimos salvar as alterações agora. Verifique sua conexão.');
       }
     } else {
       const newS: ServiceItem = {
@@ -196,16 +286,18 @@ export const PlanosServicosView: React.FC<PlanosServicosViewProps> = ({
         name: srvName.trim(),
         price: Number(srvPrice) || 0,
         category: srvCategory.trim() || 'Serviços Especiais',
-        description: srvDesc.trim()
+        description: srvDesc.trim(),
+        companyId,
+        empresaId: companyId
       };
-      const next = [newS, ...services];
-      setServices(next);
+      const next = [newS, ...legacyServices];
+      setLegacyServices(next);
       try {
         localStorage.setItem(SERVICES_STORAGE_KEY, JSON.stringify(next));
         await saveDocToFirestore('additional_services', newS);
-        showToast(`Serviço "${newS.name}" cadastrado no Firestore!`);
+        showToast(`Serviço "${newS.name}" cadastrado!`);
       } catch {
-        setServicesSyncError('Falha ao salvar novo serviço no Firestore.');
+        setServicesSyncError('Não conseguimos salvar o serviço agora. Verifique sua conexão.');
       }
     }
     setShowServiceModal(false);
@@ -401,15 +493,26 @@ export const PlanosServicosView: React.FC<PlanosServicosViewProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          const next = services.filter(s => s.id !== srv.id);
-                          setServices(next);
                           setConfirmDeleteServiceId(null);
+                          if (srv.source === 'company_service' && onDeleteService) {
+                            try {
+                              await onDeleteService(srv.id);
+                              showToast(`Serviço "${srv.name}" excluído.`);
+                            } catch (err) {
+                              console.error('[PlanosServicos] Falha ao excluir serviço:', err);
+                              setServicesSyncError('Não foi possível excluir o serviço agora. Tente novamente em instantes.');
+                            }
+                            return;
+                          }
+                          const next = legacyServices.filter(s => s.id !== srv.id);
+                          setLegacyServices(next);
                           try {
                             localStorage.setItem(SERVICES_STORAGE_KEY, JSON.stringify(next));
                             await deleteDocFromFirestore('additional_services', srv.id);
                             showToast(`Serviço "${srv.name}" excluído.`);
-                          } catch {
-                            setServicesSyncError('Falha ao excluir serviço no Firestore.');
+                          } catch (err) {
+                            console.error('[PlanosServicos] Falha ao excluir serviço:', err);
+                            setServicesSyncError('Não foi possível excluir o serviço agora. Tente novamente em instantes.');
                           }
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold hover:bg-rose-700 cursor-pointer transition-colors"

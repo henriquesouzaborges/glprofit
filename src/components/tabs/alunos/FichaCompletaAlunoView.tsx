@@ -56,13 +56,23 @@ import {
   PhysicalAssessmentData,
   PaymentMethod,
   Plan,
-  Product
+  Product,
+  CompanyService,
+  CompanyPaymentMethod,
+  StudentContract
 } from '../../../types';
 import { formatCurrency, formatDate, sendWhatsAppMessage } from '../../../utils';
-import { INITIAL_ASSESSMENTS } from '../treino/AvaliacoesFisicasTab';
-import { INITIAL_WELLNESS_CHECKINS } from '../BemEstarTab';
 import { onAuthStateChanged } from 'firebase/auth';
+import { where } from 'firebase/firestore';
 import { auth, subscribeToFirestoreCollection } from '../../../services/firebaseDbService';
+import {
+  getPlanDisplayCycle,
+  getPlanDisplayName,
+  getPlanDisplayPrice,
+  getTenantPlans,
+  resolveStudentPlan,
+  sanitizeStudentLegacyPlan
+} from '../../../services/studentService';
 import type { ServiceItem } from '../financeiro/PlanosServicosView';
 
 export type FichaSubTab = 
@@ -78,6 +88,9 @@ interface FichaCompletaAlunoViewProps {
   student: Student;
   plans?: Plan[];
   products?: Product[];
+  companyServices?: CompanyService[];
+  paymentMethods?: CompanyPaymentMethod[];
+  studentContracts?: StudentContract[];
   onBack: () => void;
   transactions: FinancialTransaction[];
   workouts: WorkoutPlan[];
@@ -94,11 +107,14 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
   student,
   plans = [],
   products = [],
+  companyServices = [],
+  paymentMethods = [],
+  studentContracts = [],
   onBack,
   transactions,
   workouts,
-  checkins = INITIAL_WELLNESS_CHECKINS,
-  assessments = INITIAL_ASSESSMENTS,
+  checkins = [],
+  assessments = [],
   onUpdateStudentStatus,
   onSettleStudentPayment,
   onNavigateToTab,
@@ -106,7 +122,9 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
   onAddSaleTransaction
 }) => {
   // Estado local do aluno (para refletir edições imediatamente)
-  const [currentStudent, setCurrentStudent] = useState<Student>(student);
+  const [currentStudent, setCurrentStudent] = useState<Student>(() =>
+    sanitizeStudentLegacyPlan(student, plans, true)
+  );
   const [activeTab, setActiveTab] = useState<FichaSubTab>('visao_geral');
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
@@ -115,16 +133,23 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
   // Controle de cards minimizados: por padrão todos começam MINIMIZADOS ({})
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
 
-  // Serviços adicionais cadastrados no Firestore
-  const [services, setServices] = useState<ServiceItem[]>(() => {
+  const studentCompanyId = currentStudent.empresaId || currentStudent.companyId || '';
+
+  // Serviços adicionais cadastrados no Firestore (isolados por empresa)
+  const [legacyServices, setLegacyServices] = useState<ServiceItem[]>(() => {
     try {
       const saved = localStorage.getItem('glprofit_additional_services');
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      if (!Array.isArray(parsed)) return [];
+      return studentCompanyId
+        ? parsed.filter((s: any) => (s.companyId || s.empresaId) === studentCompanyId)
+        : parsed;
     } catch {
       return [];
     }
   });
   const [confirmLgpdDeleteStep, setConfirmLgpdDeleteStep] = useState<0 | 1 | 2>(0);
+  const [previewContract, setPreviewContract] = useState<StudentContract | null>(null);
 
   useEffect(() => {
     let unsubCol: (() => void) | null = null;
@@ -134,46 +159,122 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
         unsubCol = null;
       }
       if (!fbUser) return;
-      unsubCol = subscribeToFirestoreCollection<ServiceItem>('additional_services', (data) => {
-        setServices(data);
-        try {
-          localStorage.setItem('glprofit_additional_services', JSON.stringify(data));
-        } catch {
-          // ignore storage quota
-        }
-      });
+      const constraints = studentCompanyId ? [where('companyId', '==', studentCompanyId)] : undefined;
+      unsubCol = subscribeToFirestoreCollection<ServiceItem>(
+        'additional_services',
+        (data) => {
+          const scoped = studentCompanyId
+            ? data.filter((s) => (s.companyId || s.empresaId) === studentCompanyId)
+            : data;
+          setLegacyServices(scoped);
+          try {
+            localStorage.setItem('glprofit_additional_services', JSON.stringify(scoped));
+          } catch {
+            // ignore storage quota
+          }
+        },
+        undefined,
+        undefined,
+        constraints
+      );
     });
     return () => {
       unsubAuth();
       if (unsubCol) unsubCol();
     };
-  }, []);
+  }, [studentCompanyId]);
+
+  const tenantPlans = useMemo(
+    () => getTenantPlans(plans, studentCompanyId),
+    [plans, studentCompanyId]
+  );
+
+  const activePlans = useMemo(() => {
+    return tenantPlans.filter((p) => p.ativo !== false && p.active !== false);
+  }, [tenantPlans]);
+
+  const resolvedPlanInfo = useMemo(
+    () => resolveStudentPlan(currentStudent, plans),
+    [currentStudent, plans]
+  );
+  const services = useMemo<ServiceItem[]>(() => {
+    const activeCompanyServices: ServiceItem[] = companyServices
+      .filter(s => s.ativo !== false)
+      .map(s => ({
+        id: s.id,
+        name: s.nome,
+        price: s.precoBase,
+        category: s.categoria,
+        description: `${s.unidadeCobranca}${s.quantidadePacote ? ` (${s.quantidadePacote}x)` : ''}`,
+      }));
+    const existingIds = new Set(activeCompanyServices.map(s => s.id));
+    const mergedLegacy = legacyServices.filter(
+      ls => !existingIds.has(ls.id) && (!studentCompanyId || (ls.companyId || ls.empresaId) === studentCompanyId)
+    );
+    return [...activeCompanyServices, ...mergedLegacy];
+  }, [companyServices, legacyServices, studentCompanyId]);
+
+  const activePaymentMethods = useMemo(
+    () =>
+      paymentMethods
+        .filter(m => m.ativo !== false)
+        .slice()
+        .sort((a, b) => (a.ordem ?? 999) - (b.ordem ?? 999)),
+    [paymentMethods]
+  );
+
+  const studentIssuedContracts = useMemo(
+    () =>
+      studentContracts
+        .filter(c => c.alunoId === currentStudent.id)
+        .slice()
+        .sort((a, b) => (b.geradoEm || '').localeCompare(a.geradoEm || '')),
+    [studentContracts, currentStudent.id]
+  );
 
   // Modal de Venda Rápida em Financeiro
   const [showVenderModal, setShowVenderModal] = useState(false);
   const [vendaTipo, setVendaTipo] = useState<'plano' | 'produto' | 'servico'>('plano');
   const [vendaSelectedId, setVendaSelectedId] = useState<string>('');
   const [vendaQuantity, setVendaQuantity] = useState<number>(1);
-  const [vendaPaymentMethod, setVendaPaymentMethod] = useState<PaymentMethod>('pix');
+  const [vendaPaymentMethodId, setVendaPaymentMethodId] = useState<string>('');
   const [vendaStatus, setVendaStatus] = useState<'pago' | 'pendente'>('pago');
   const [vendaAtualizarPlano, setVendaAtualizarPlano] = useState<boolean>(true);
   const [vendaNotes, setVendaNotes] = useState<string>('');
 
+  useEffect(() => {
+    if (activePaymentMethods.length > 0 && !activePaymentMethods.some(m => m.id === vendaPaymentMethodId)) {
+      setVendaPaymentMethodId(activePaymentMethods[0].id);
+    } else if (activePaymentMethods.length === 0 && vendaPaymentMethodId) {
+      setVendaPaymentMethodId('');
+    }
+  }, [activePaymentMethods, vendaPaymentMethodId]);
+
+  const selectedVendaPaymentMethod = useMemo(
+    () => activePaymentMethods.find(m => m.id === vendaPaymentMethodId) || activePaymentMethods[0] || null,
+    [activePaymentMethods, vendaPaymentMethodId]
+  );
+  const vendaPaymentMethod: PaymentMethod = (selectedVendaPaymentMethod?.tipo || 'pix') as PaymentMethod;
+
   // Formulário de Edição do Cadastro
-  const [formData, setFormData] = useState({
-    name: student.name,
-    code: student.code,
-    cpf: student.cpf,
-    birthDate: student.birthDate || '2000-01-01',
-    phone: student.phone,
-    email: student.email,
-    photo: student.photo || '',
-    planId: student.planId || 'plan-1',
-    planName: student.planName,
-    planPrice: student.planPrice,
-    dueDate: student.dueDate,
-    status: student.status,
-    notes: student.notes || ''
+  const [formData, setFormData] = useState(() => {
+    const clean = sanitizeStudentLegacyPlan(student, plans, true);
+    const resolved = resolveStudentPlan(clean, plans);
+    return {
+      name: clean.name,
+      code: clean.code,
+      cpf: clean.cpf,
+      birthDate: clean.birthDate || '',
+      phone: clean.phone,
+      email: clean.email,
+      photo: clean.photo || '',
+      planId: resolved.planId,
+      planName: resolved.planName,
+      planPrice: resolved.planPrice,
+      dueDate: clean.dueDate || '',
+      status: clean.status,
+      notes: clean.notes || ''
+    };
   });
 
   const showToast = (msg: string) => {
@@ -208,24 +309,26 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
   };
 
   // Sincronizar dados quando a prop mudar
-  useMemo(() => {
-    setCurrentStudent(student);
+  useEffect(() => {
+    const clean = sanitizeStudentLegacyPlan(student, plans, true);
+    const resolved = resolveStudentPlan(clean, plans);
+    setCurrentStudent(clean);
     setFormData({
-      name: student.name,
-      code: student.code,
-      cpf: student.cpf,
-      birthDate: student.birthDate || '2000-01-01',
-      phone: student.phone,
-      email: student.email,
-      photo: student.photo || '',
-      planId: student.planId || 'plan-1',
-      planName: student.planName,
-      planPrice: student.planPrice,
-      dueDate: student.dueDate,
-      status: student.status,
-      notes: student.notes || ''
+      name: clean.name,
+      code: clean.code,
+      cpf: clean.cpf,
+      birthDate: clean.birthDate || '',
+      phone: clean.phone,
+      email: clean.email,
+      photo: clean.photo || '',
+      planId: resolved.planId,
+      planName: resolved.planName,
+      planPrice: resolved.planPrice,
+      dueDate: clean.dueDate || '',
+      status: clean.status,
+      notes: clean.notes || ''
     });
-  }, [student]);
+  }, [student, plans]);
 
   // 1. Dados Relacionados ao Aluno
   const studentTransactions = useMemo(() => {
@@ -289,8 +392,8 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
   // WhatsApp Handler
   const handleSendWhatsApp = (customMsg?: string) => {
     const defaultMsg = currentStudent.status === 'inadimplente'
-      ? `Olá ${currentStudent.name}, tudo bem? Passando para lembrar da sua mensalidade pendente na GL PRO FIT. Chave PIX: financeiro@glprofit.com.br. Podemos te ajudar?`
-      : `Olá ${currentStudent.name}! Como estão os seus treinos na GL PRO FIT? Nossa equipe de treinadores está à sua disposição!`;
+      ? `Olá ${currentStudent.name}, tudo bem? Passando para lembrar da sua mensalidade pendente. Podemos te ajudar com o pagamento?`
+      : `Olá ${currentStudent.name}! Como estão os seus treinos? Nossa equipe de treinadores está à sua disposição!`;
     const message = customMsg || defaultMsg;
     sendWhatsAppMessage(currentStudent.phone, message, currentStudent.name, currentStudent.id);
     showToast(`WhatsApp aberto para ${currentStudent.name}`);
@@ -299,6 +402,16 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
   // Salvar Alterações de Cadastro
   const handleSaveCadastro = (e: React.FormEvent) => {
     e.preventDefault();
+    const selectedPlan = formData.planId
+      ? tenantPlans.find((p) => p.id === formData.planId)
+      : undefined;
+
+    const resolvedPlanId = selectedPlan ? selectedPlan.id : '';
+    const resolvedPlanName = selectedPlan
+      ? getPlanDisplayName(selectedPlan) || 'Sem Plano Definido'
+      : 'Sem Plano Definido';
+    const resolvedPlanPrice = selectedPlan ? getPlanDisplayPrice(selectedPlan) : 0;
+
     const updated: Student = {
       ...currentStudent,
       name: formData.name,
@@ -308,15 +421,22 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
       phone: formData.phone,
       email: formData.email,
       photo: formData.photo.trim(),
-      planId: formData.planId,
-      planName: formData.planName,
-      planPrice: Number(formData.planPrice) || 0,
-      dueDate: formData.dueDate,
+      planId: resolvedPlanId,
+      planName: resolvedPlanName,
+      planPrice: resolvedPlanPrice,
+      dueDate: selectedPlan ? formData.dueDate : formData.dueDate === '10' ? '' : formData.dueDate,
       status: formData.status as StudentStatus,
       notes: formData.notes
     };
 
     setCurrentStudent(updated);
+    setFormData((prev) => ({
+      ...prev,
+      planId: resolvedPlanId,
+      planName: resolvedPlanName,
+      planPrice: resolvedPlanPrice,
+      dueDate: updated.dueDate || ''
+    }));
     setImgError(false);
     if (onUpdateStudent) {
       onUpdateStudent(updated);
@@ -342,16 +462,22 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
   // Concluir Venda Rápida (Plano, Produto ou Serviço)
   const handleConcluirVenda = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedVendaPaymentMethod) {
+      showToast('Cadastre um método de pagamento em Configurações > Cadastros da Empresa.');
+      return;
+    }
 
     let itemName = '';
     let itemPrice = 0;
     let category = '';
 
     if (vendaTipo === 'plano') {
-      const plan = plans.find(p => p.id === vendaSelectedId);
-      if (!plan) { showToast('Selecione um plano válido.'); return; }
-      itemName = `Plano: ${plan.name}`;
-      itemPrice = plan.price;
+      const plan = activePlans.find(p => p.id === vendaSelectedId);
+      if (!plan) { showToast('Selecione um plano ativo válido.'); return; }
+      const pName = getPlanDisplayName(plan);
+      const pPrice = getPlanDisplayPrice(plan);
+      itemName = `Plano: ${pName}`;
+      itemPrice = pPrice;
       category = 'Mensalidade';
     } else if (vendaTipo === 'produto') {
       const prod = products.find(p => p.id === vendaSelectedId);
@@ -374,7 +500,9 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
       category,
       description: `${itemName} - Aluno: ${currentStudent.name}${vendaNotes ? ` (${vendaNotes})` : ''}`,
       amount: itemPrice,
-      paymentMethod: vendaPaymentMethod,
+      paymentMethod: selectedVendaPaymentMethod.tipo as PaymentMethod,
+      paymentMethodId: selectedVendaPaymentMethod.id,
+      paymentMethodName: selectedVendaPaymentMethod.nome,
       date: todayStr,
       dueDate: todayStr,
       status: vendaStatus === 'pago' ? 'pago' : 'pendente',
@@ -386,11 +514,11 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
 
     // Se vendeu plano e marcou para atualizar plano do aluno
     if (vendaTipo === 'plano' && vendaAtualizarPlano) {
-      const plan = plans.find(p => p.id === vendaSelectedId);
+      const plan = activePlans.find(p => p.id === vendaSelectedId);
       if (plan) {
         updatedStudent.planId = plan.id;
-        updatedStudent.planName = plan.name;
-        updatedStudent.planPrice = plan.price;
+        updatedStudent.planName = getPlanDisplayName(plan);
+        updatedStudent.planPrice = getPlanDisplayPrice(plan);
         if (vendaStatus === 'pago' && updatedStudent.status === 'inadimplente') {
           updatedStudent.status = 'ativo';
           updatedStudent.pendingAmount = 0;
@@ -597,7 +725,7 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
                   Matrícula: {currentStudent.code}
                 </span>
                 <span>CPF: <strong className="text-slate-700">{currentStudent.cpf}</strong></span>
-                <span>Idade: <strong className="text-slate-700">{studentAge} anos</strong></span>
+                <span>Idade: <strong className="text-slate-700">{studentAge !== null ? `${studentAge} anos` : 'Não informada'}</strong></span>
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 pt-1">
@@ -613,38 +741,57 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
             </div>
           </div>
 
-          {/* Resumo do Plano & Contrato */}
-          <div className="flex flex-wrap lg:flex-col lg:items-end justify-between gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                Plano Contratado
-              </span>
-              <div className="text-base font-black text-slate-900">
-                {currentStudent.planName}
-              </div>
-              <div className="text-xs font-semibold text-blue-700">
-                {formatCurrency(currentStudent.planPrice)} / mês
-              </div>
-            </div>
+          {/* Resumo do Plano & Contrato (consumido exclusivamente dos planos reais cadastrados) */}
+          {(() => {
+            const hasPlan = resolvedPlanInfo.hasPlan;
+            const cycleLabel = resolvedPlanInfo.billingCycle === 'diaria' ? 'dia' : resolvedPlanInfo.billingCycle;
+            const hasFullDueDate = Boolean(currentStudent.dueDate && /^\d{4}-\d{2}-\d{2}/.test(currentStudent.dueDate));
+            return (
+              <div className="flex flex-wrap lg:flex-col lg:items-end justify-between gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Plano Contratado
+                  </span>
+                  <div className="text-base font-black text-slate-900">
+                    {hasPlan ? resolvedPlanInfo.planName : 'Sem Plano Definido'}
+                  </div>
+                  <div className="text-xs font-semibold text-blue-700">
+                    {hasPlan
+                      ? `${formatCurrency(resolvedPlanInfo.planPrice)} / ${cycleLabel}`
+                      : 'Nenhum plano contratado'}
+                  </div>
+                </div>
 
-            <div className="text-left lg:text-right">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                Próximo Vencimento
-              </span>
-              <div className="text-xs font-bold text-slate-800">
-                {formatDate(currentStudent.dueDate)}
+                <div className="text-left lg:text-right">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Próximo Vencimento
+                  </span>
+                  <div className="text-xs font-bold text-slate-800">
+                    {hasPlan
+                      ? hasFullDueDate
+                        ? formatDate(currentStudent.dueDate)
+                        : currentStudent.dueDate
+                          ? `Dia ${currentStudent.dueDate}`
+                          : 'A definir'
+                      : 'Sem vencimento'}
+                  </div>
+                  {currentStudent.pendingAmount > 0 ? (
+                    <span className="text-xs font-black text-rose-600">
+                      Débito: {formatCurrency(currentStudent.pendingAmount)}
+                    </span>
+                  ) : hasPlan ? (
+                    <span className="text-xs font-semibold text-emerald-600 flex items-center lg:justify-end gap-1">
+                      <CheckCircle2 className="w-3 h-3" /> Em dia
+                    </span>
+                  ) : (
+                    <span className="text-xs font-semibold text-slate-400">
+                      Sem cobrança ativa
+                    </span>
+                  )}
+                </div>
               </div>
-              {currentStudent.pendingAmount > 0 ? (
-                <span className="text-xs font-black text-rose-600">
-                  Débito: {formatCurrency(currentStudent.pendingAmount)}
-                </span>
-              ) : (
-                <span className="text-xs font-semibold text-emerald-600 flex items-center lg:justify-end gap-1">
-                  <CheckCircle2 className="w-3 h-3" /> Em dia
-                </span>
-              )}
-            </div>
-          </div>
+            );
+          })()}
         </div>
 
         {/* NOTAS E OBSERVAÇÕES MÉDICAS */}
@@ -708,14 +855,14 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
             </span>
             <div className="flex items-center gap-2">
               <button
-                onClick={() => expandAllInTab(['vg-kpis', 'vg-treino', 'vg-bemestar'])}
+                onClick={() => expandAllInTab(['vg-kpis', 'vg-treino', 'vg-bemestar', 'vg-contratos'])}
                 className="text-xs font-bold text-blue-600 hover:text-blue-700 px-2 py-1 rounded-lg hover:bg-blue-50 cursor-pointer flex items-center gap-1"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
                 Expandir Todos
               </button>
               <button
-                onClick={() => collapseAllInTab(['vg-kpis', 'vg-treino', 'vg-bemestar'])}
+                onClick={() => collapseAllInTab(['vg-kpis', 'vg-treino', 'vg-bemestar', 'vg-contratos'])}
                 className="text-xs font-bold text-slate-600 hover:text-slate-800 px-2 py-1 rounded-lg hover:bg-slate-200/60 cursor-pointer flex items-center gap-1"
               >
                 <Minimize2 className="w-3.5 h-3.5" />
@@ -954,6 +1101,76 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
               )}
             </div>
 
+          </div>
+
+          {/* Card Minimizável 4: Contratos Emitidos */}
+          <div className="rounded-3xl bg-white border border-slate-200 shadow-xs overflow-hidden transition-all">
+            <div
+              onClick={() => toggleCard('vg-contratos')}
+              className="p-5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 transition-colors select-none"
+            >
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-blue-100 text-blue-700">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Contratos Emitidos ({studentIssuedContracts.length})
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {studentIssuedContracts.length > 0
+                      ? `Último contrato em ${formatDate(studentIssuedContracts[0].geradoEm?.slice(0, 10))}`
+                      : 'Nenhum contrato gerado para este aluno'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-semibold text-slate-500">
+                  {isCardExpanded('vg-contratos') ? 'Recolher' : 'Expandir'}
+                </span>
+                <div className="p-1.5 rounded-lg bg-slate-100 text-slate-600">
+                  {isCardExpanded('vg-contratos') ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </div>
+              </div>
+            </div>
+
+            {isCardExpanded('vg-contratos') && (
+              <div className="p-5 border-t border-slate-100 bg-slate-50/30 space-y-3 animate-in fade-in duration-200">
+                {studentIssuedContracts.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-5 text-center text-xs text-slate-500">
+                    Nenhum contrato foi gerado para este aluno até o momento. Gere novos contratos em{' '}
+                    <strong>Configurações &gt; Cadastros da Empresa &gt; Contratos</strong>.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {studentIssuedContracts.map((ct) => (
+                      <div
+                        key={ct.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4"
+                      >
+                        <div>
+                          <div className="text-xs font-bold text-slate-900">
+                            {ct.modeloTitulo || 'Contrato de Prestação de Serviços'} (v{ct.versaoModelo})
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            Emitido em {formatDate((ct.geradoEm || ct.createdAt || '').slice(0, 10))} • Por: {ct.geradoPor || 'Sistema'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewContract(ct)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 px-3 py-1.5 text-xs font-bold text-slate-700 transition-colors cursor-pointer self-start sm:self-auto"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Visualizar / PDF</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1217,37 +1434,59 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
                   <select
                     value={formData.planId}
                     onChange={(e) => {
-                      const selected = plans.find(p => p.id === e.target.value);
+                      const nextId = e.target.value;
+                      if (!nextId) {
+                        setFormData(prev => ({
+                          ...prev,
+                          planId: '',
+                          planName: 'Sem Plano Definido',
+                          planPrice: 0
+                        }));
+                        return;
+                      }
+                      const selected = tenantPlans.find(p => p.id === nextId);
                       if (selected) {
                         setFormData(prev => ({
                           ...prev,
                           planId: selected.id,
-                          planName: selected.name,
-                          planPrice: selected.price
+                          planName: getPlanDisplayName(selected) || 'Sem Plano Definido',
+                          planPrice: getPlanDisplayPrice(selected)
                         }));
                       }
                     }}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   >
-                    {plans.length === 0 ? (
-                      <option value="">Nenhum plano cadastrado no Financeiro</option>
-                    ) : (
-                      plans.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} - {formatCurrency(p.price)} ({p.billingCycle})
-                        </option>
-                      ))
-                    )}
+                    {(() => {
+                      const currentInactive = formData.planId
+                        ? tenantPlans.find(p => p.id === formData.planId && (p.ativo === false || p.active === false))
+                        : undefined;
+                      const optionsList = currentInactive ? [currentInactive, ...activePlans] : activePlans;
+                      return (
+                        <>
+                          <option value="">
+                            {optionsList.length === 0
+                              ? 'Nenhum plano cadastrado manualmente'
+                              : 'Sem plano vinculado'}
+                          </option>
+                          {optionsList.map(p => (
+                            <option key={p.id} value={p.id}>
+                              {getPlanDisplayName(p)} - {formatCurrency(getPlanDisplayPrice(p))} ({getPlanDisplayCycle(p)})
+                              {(p.ativo === false || p.active === false) ? ' [Inativo - atual]' : ''}
+                            </option>
+                          ))}
+                        </>
+                      );
+                    })()}
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Nome Personalizado do Plano</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Nome do Plano Vinculado</label>
                   <input
                     type="text"
+                    readOnly
                     value={formData.planName}
-                    onChange={(e) => setFormData(prev => ({ ...prev, planName: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-700 cursor-not-allowed"
                   />
                 </div>
 
@@ -1256,9 +1495,9 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
                   <input
                     type="number"
                     step="0.01"
+                    readOnly
                     value={formData.planPrice}
-                    onChange={(e) => setFormData(prev => ({ ...prev, planPrice: parseFloat(e.target.value) || 0 }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-mono font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2 text-xs font-mono font-bold text-slate-700 cursor-not-allowed"
                   />
                 </div>
 
@@ -1714,11 +1953,15 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
                           </div>
                           <div className="p-3 rounded-2xl bg-white text-center border border-slate-200/80 shadow-xs">
                             <span className="text-[10px] font-bold text-slate-400 uppercase">Massa Magra</span>
-                            <div className="text-lg font-black text-emerald-600">{av.bodyComp?.leanMassKg || 62} kg</div>
+                            <div className="text-lg font-black text-emerald-600">
+                              {av.bodyComp?.leanMassKg != null ? `${av.bodyComp.leanMassKg} kg` : '--'}
+                            </div>
                           </div>
                           <div className="p-3 rounded-2xl bg-white text-center border border-slate-200/80 shadow-xs">
                             <span className="text-[10px] font-bold text-slate-400 uppercase">Massa Gorda</span>
-                            <div className="text-lg font-black text-rose-600">{av.bodyComp?.fatMassKg || 12} kg</div>
+                            <div className="text-lg font-black text-rose-600">
+                              {av.bodyComp?.fatMassKg != null ? `${av.bodyComp.fatMassKg} kg` : '--'}
+                            </div>
                           </div>
                           <div className="p-3 rounded-2xl bg-white text-center border border-slate-200/80 shadow-xs">
                             <span className="text-[10px] font-bold text-slate-400 uppercase">IMC</span>
@@ -1908,7 +2151,7 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
               {/* BOTÃO DE VENDER PLANO, PRODUTO OU SERVIÇO */}
               <button
                 onClick={() => {
-                  setVendaSelectedId(plans[0]?.id || '');
+                  setVendaSelectedId(activePlans[0]?.id || '');
                   setVendaTipo('plano');
                   setShowVenderModal(true);
                 }}
@@ -1933,70 +2176,84 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
             </div>
           </div>
 
-          {/* Card Minimizável: Resumo de Faturamento */}
-          <div className="rounded-3xl bg-white border border-slate-200 shadow-xs overflow-hidden">
-            <div 
-              onClick={() => toggleCard('fin-resumo')}
-              className="p-5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 transition-colors select-none"
-            >
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700">
-                  <CreditCard className="w-5 h-5" />
+          {/* Card Minimizável: Resumo de Faturamento (consumindo exclusivamente planos reais) */}
+          {(() => {
+            const hasPlan = resolvedPlanInfo.hasPlan;
+            const dueDisplay = currentStudent.dueDate && /^\d{4}-\d{2}-\d{2}/.test(currentStudent.dueDate)
+              ? formatDate(currentStudent.dueDate)
+              : currentStudent.dueDate
+                ? `dia ${currentStudent.dueDate}`
+                : 'a definir';
+            return (
+              <div className="rounded-3xl bg-white border border-slate-200 shadow-xs overflow-hidden">
+                <div 
+                  onClick={() => toggleCard('fin-resumo')}
+                  className="p-5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 transition-colors select-none"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700">
+                      <CreditCard className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">Resumo de Cobrança do Aluno</h3>
+                      <p className="text-xs text-slate-500">
+                        {hasPlan
+                          ? `Plano ativo: ${resolvedPlanInfo.planName} • Mensalidade: ${formatCurrency(resolvedPlanInfo.planPrice)} • Vencimento: ${dueDisplay}`
+                          : 'Nenhum plano ativo cadastrado ou vinculado a este aluno'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs font-semibold text-slate-500">
+                      {isCardExpanded('fin-resumo') ? 'Recolher' : 'Expandir'}
+                    </span>
+                    <div className="p-1.5 rounded-lg bg-slate-100 text-slate-600">
+                      {isCardExpanded('fin-resumo') ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Resumo de Cobrança do Aluno</h3>
-                  <p className="text-xs text-slate-500">
-                    Plano ativo: {currentStudent.planName} • Mensalidade: {formatCurrency(currentStudent.planPrice)} • Vencimento: dia {currentStudent.dueDate?.slice(-2) || '10'}
-                  </p>
-                </div>
+
+                {isCardExpanded('fin-resumo') && (
+                  <div className="p-5 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-4 bg-slate-50/30 animate-in fade-in duration-200">
+                    <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">Total Pago</span>
+                      <div className="text-lg font-black text-emerald-600">
+                        {formatCurrency(studentTransactions.filter(t => t.status === 'pago').reduce((acc, t) => acc + t.amount, 0))}
+                      </div>
+                      <span className="text-[11px] text-slate-500">Faturas quitadas</span>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">Pendente / Em Aberto</span>
+                      <div className={`text-lg font-black ${currentStudent.pendingAmount > 0 ? 'text-rose-600' : 'text-slate-800'}`}>
+                        {formatCurrency(currentStudent.pendingAmount)}
+                      </div>
+                      <span className="text-[11px] text-slate-500">Débito total</span>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">Mensalidade Vigente</span>
+                      <div className="text-lg font-black text-blue-700">
+                        {hasPlan ? formatCurrency(resolvedPlanInfo.planPrice) : 'R$ 0,00'}
+                      </div>
+                      <span className="text-[11px] text-slate-500">
+                        {hasPlan ? resolvedPlanInfo.planName : 'Sem Plano Definido'}
+                      </span>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">Total de Lançamentos</span>
+                      <div className="text-lg font-black text-slate-800">
+                        {studentTransactions.length} transações
+                      </div>
+                      <span className="text-[11px] text-slate-500">Histórico completo</span>
+                    </div>
+                  </div>
+                )}
               </div>
-
-              <div className="flex items-center gap-3">
-                <span className="text-xs font-semibold text-slate-500">
-                  {isCardExpanded('fin-resumo') ? 'Recolher' : 'Expandir'}
-                </span>
-                <div className="p-1.5 rounded-lg bg-slate-100 text-slate-600">
-                  {isCardExpanded('fin-resumo') ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                </div>
-              </div>
-            </div>
-
-            {isCardExpanded('fin-resumo') && (
-              <div className="p-5 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-4 bg-slate-50/30 animate-in fade-in duration-200">
-                <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase">Total Pago</span>
-                  <div className="text-lg font-black text-emerald-600">
-                    {formatCurrency(studentTransactions.filter(t => t.status === 'pago').reduce((acc, t) => acc + t.amount, 0))}
-                  </div>
-                  <span className="text-[11px] text-slate-500">Faturas quitadas</span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase">Pendente / Em Aberto</span>
-                  <div className={`text-lg font-black ${currentStudent.pendingAmount > 0 ? 'text-rose-600' : 'text-slate-800'}`}>
-                    {formatCurrency(currentStudent.pendingAmount)}
-                  </div>
-                  <span className="text-[11px] text-slate-500">Débito total</span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase">Mensalidade Vigente</span>
-                  <div className="text-lg font-black text-blue-700">
-                    {formatCurrency(currentStudent.planPrice)}
-                  </div>
-                  <span className="text-[11px] text-slate-500">{currentStudent.planName}</span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase">Total de Lançamentos</span>
-                  <div className="text-lg font-black text-slate-800">
-                    {studentTransactions.length} transações
-                  </div>
-                  <span className="text-[11px] text-slate-500">Histórico completo</span>
-                </div>
-              </div>
-            )}
-          </div>
+            );
+          })()}
 
           {/* Tabela de Transações */}
           <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-xs">
@@ -2031,8 +2288,8 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
                         <td className="py-3 px-4 text-slate-600 font-mono">
                           {formatDate(tx.dueDate || tx.date)}
                         </td>
-                        <td className="py-3 px-4 text-slate-600 uppercase font-semibold">
-                          {tx.paymentMethod}
+                        <td className="py-3 px-4 text-slate-600 font-semibold">
+                          {tx.paymentMethodName || tx.paymentMethod.toUpperCase().replace('_', ' ')}
                         </td>
                         <td className="py-3 px-4 font-bold text-slate-900">
                           {formatCurrency(tx.amount)}
@@ -2202,7 +2459,7 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
                       type="button"
                       onClick={() => {
                         setVendaTipo(id as any);
-                        if (id === 'plano') setVendaSelectedId(plans[0]?.id || '');
+                        if (id === 'plano') setVendaSelectedId(activePlans[0]?.id || '');
                         if (id === 'produto') setVendaSelectedId(products[0]?.id || '');
                         if (id === 'servico') setVendaSelectedId(services[0]?.id || '');
                       }}
@@ -2230,12 +2487,12 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
                     onChange={(e) => setVendaSelectedId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                   >
-                    {plans.length === 0 ? (
-                      <option value="">Nenhum plano cadastrado em Financeiro &gt; Planos e Serviços</option>
+                    {activePlans.length === 0 ? (
+                      <option value="">Nenhum plano ativo cadastrado em Configurações &gt; Cadastros da Empresa</option>
                     ) : (
-                      plans.map(p => (
+                      activePlans.map(p => (
                         <option key={p.id} value={p.id}>
-                          {p.name} — {formatCurrency(p.price)} / {p.billingCycle}
+                          {getPlanDisplayName(p)} — {formatCurrency(getPlanDisplayPrice(p))} / {getPlanDisplayCycle(p)}
                         </option>
                       ))
                     )}
@@ -2307,7 +2564,7 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
                         className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       >
                         {services.length === 0 ? (
-                          <option value="">Nenhum serviço cadastrado em Planos e Serviços</option>
+                          <option value="">Nenhum serviço ativo cadastrado em Cadastros da Empresa</option>
                         ) : (
                           services.map(srv => (
                             <option key={srv.id} value={srv.id}>
@@ -2341,17 +2598,23 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Forma de Pagamento
                   </label>
-                  <select
-                    value={vendaPaymentMethod}
-                    onChange={(e) => setVendaPaymentMethod(e.target.value as PaymentMethod)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  >
-                    <option value="pix">PIX (Chave Instantânea)</option>
-                    <option value="cartao_credito">Cartão de Crédito</option>
-                    <option value="cartao_debito">Cartão de Débito</option>
-                    <option value="dinheiro">Dinheiro em Espécie</option>
-                    <option value="boleto">Boleto Bancário</option>
-                  </select>
+                  {activePaymentMethods.length === 0 ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800">
+                      Cadastre métodos de pagamento em <strong>Configurações &gt; Cadastros da Empresa &gt; Métodos de pagamento</strong>.
+                    </div>
+                  ) : (
+                    <select
+                      value={vendaPaymentMethodId}
+                      onChange={(e) => setVendaPaymentMethodId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    >
+                      {activePaymentMethods.map((pm) => (
+                        <option key={pm.id} value={pm.id}>
+                          {pm.nome}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
                 <div>
@@ -2392,7 +2655,7 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
                   <div className="text-xl font-black text-slate-900">
                     {formatCurrency(
                       vendaTipo === 'plano'
-                        ? (plans.find(p => p.id === vendaSelectedId)?.price || 0)
+                        ? getPlanDisplayPrice(activePlans.find(p => p.id === vendaSelectedId))
                         : vendaTipo === 'produto'
                           ? (products.find(p => p.id === vendaSelectedId)?.price || 0) * vendaQuantity
                           : (services.find(s => s.id === vendaSelectedId)?.price || 0) * vendaQuantity
@@ -2411,7 +2674,7 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
 
                   <button
                     type="submit"
-                    disabled={!vendaSelectedId}
+                    disabled={!vendaSelectedId || !selectedVendaPaymentMethod}
                     className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white px-5 py-2.5 text-xs font-bold shadow-md shadow-emerald-500/20 transition-all cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4" />
@@ -2421,6 +2684,45 @@ export const FichaCompletaAlunoView: React.FC<FichaCompletaAlunoViewProps> = ({
               </div>
 
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE VISUALIZAÇÃO E IMPRESSÃO DO CONTRATO EMITIDO */}
+      {previewContract && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-6 sm:pt-10 p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="no-print flex items-center justify-between border-b border-slate-200 bg-slate-50 px-6 py-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {previewContract.modeloTitulo || 'Contrato Emitido'} (v{previewContract.versaoModelo})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Aluno: {currentStudent.name} • Emitido em {formatDate((previewContract.geradoEm || previewContract.createdAt || '').slice(0, 10))}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 text-xs font-bold cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Imprimir / PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewContract(null)}
+                  className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 sm:p-8 bg-white text-slate-800 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap max-h-[70vh] overflow-y-auto">
+              {previewContract.textoGerado}
+            </div>
           </div>
         </div>
       )}

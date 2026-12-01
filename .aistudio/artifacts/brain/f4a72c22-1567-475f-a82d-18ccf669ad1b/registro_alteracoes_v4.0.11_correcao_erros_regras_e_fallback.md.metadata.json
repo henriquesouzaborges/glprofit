@@ -1,0 +1,5 @@
+{
+  "summary":  "Registro técnico das correções da versão v4.0.11 que eliminam erros de permissão do Firestore Rules, erros HTTP 503 em fallback de servidor e falhas de isolamento multi-tenant durante definição de senha e login de Empresas Clientes.",
+  "updatedAt":  "2026-11-23T12:28:11.553257480Z",
+  "userFacing":  true
+}

@@ -106,11 +106,30 @@ export function getStoredNotifications(): PushNotification[] {
   }
 }
 
+function resolveActiveCompanyIdForNotifications(): string {
+  try {
+    const raw = localStorage.getItem('vbsport_active_user');
+    if (raw) {
+      const user = JSON.parse(raw);
+      return String(user?.companyId || user?.empresaId || 'matriz-gl-pro-fit').trim();
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'matriz-gl-pro-fit';
+}
+
 export function saveStoredNotifications(list: PushNotification[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    const companyId = resolveActiveCompanyIdForNotifications();
+    const stamped = list.map((item) => ({
+      ...item,
+      companyId: (item as any).companyId || companyId,
+      empresaId: (item as any).empresaId || (item as any).companyId || companyId
+    }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(stamped));
     import('./firebaseDbService').then(({ syncCollectionToFirestore }) => {
-      syncCollectionToFirestore('notifications', list);
+      syncCollectionToFirestore('notifications', stamped);
     }).catch(err => {
       console.warn('Sync notifications to firestore skipped:', err);
     });

@@ -34,7 +34,19 @@ export const CrmPesquisasView: React.FC<CrmPesquisasViewProps> = ({
   // Stats
   const stats = useMemo(() => {
     const total = surveys.length;
-    if (total === 0) return { nps: 0, promotores: 0, neutros: 0, detratores: 0, avgAtendimento: 5, avgEstrutura: 5, avgProf: 5, avgLimpeza: 5 };
+    if (total === 0) {
+      return {
+        total: 0,
+        nps: 0,
+        promotores: 0,
+        neutros: 0,
+        detratores: 0,
+        avgAtendimento: '0.0',
+        avgEstrutura: '0.0',
+        avgProf: '0.0',
+        avgLimpeza: '0.0'
+      };
+    }
 
     const promotores = surveys.filter(s => s.score >= 9).length;
     const neutros = surveys.filter(s => s.score >= 7 && s.score <= 8).length;
@@ -61,7 +73,7 @@ export const CrmPesquisasView: React.FC<CrmPesquisasViewProps> = ({
 
     sendWhatsAppMessage(
       lead.phone,
-      `Olá ${lead.name}! 🌟 Como foi sua experiência na VB SPORT? Poderia responder nossa rápida pesquisa de 3 perguntas para continuarmos evoluindo? Link: https://vbsport.com.br/feedback/${lead.id}`
+      `Olá ${lead.name}! Como foi sua experiência na nossa unidade GL PRO FIT? Poderia responder nossa rápida pesquisa de 3 perguntas para continuarmos evoluindo? Link: https://glprofit.com.br/feedback/${lead.id}`
     );
     setShowSendModal(false);
   };
@@ -76,10 +88,12 @@ export const CrmPesquisasView: React.FC<CrmPesquisasViewProps> = ({
             <Award className="h-4 w-4 text-emerald-600" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-emerald-600">+{stats.nps}</span>
-            <span className="text-2xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">Zona de Excelência</span>
+            <span className="text-2xl font-black text-emerald-600">{stats.nps >= 0 ? `+${stats.nps}` : stats.nps}</span>
+            <span className="text-2xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+              {stats.total === 0 ? 'Sem respostas' : stats.nps >= 75 ? 'Zona de Excelência' : stats.nps >= 50 ? 'Zona de Qualidade' : 'Zona de Aperfeiçoamento'}
+            </span>
           </div>
-          <span className="text-2xs text-slate-500 mt-1 block">Meta VB SPORT: &gt; +75</span>
+          <span className="text-2xs text-slate-500 mt-1 block">Meta da Unidade: &gt; +75</span>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
@@ -123,17 +137,17 @@ export const CrmPesquisasView: React.FC<CrmPesquisasViewProps> = ({
           {/* Bar */}
           <div className="h-5 w-full rounded-full overflow-hidden flex bg-slate-100 p-0.5">
             <div 
-              style={{ width: `${Math.round((stats.promotores / stats.total) * 100)}%` }} 
+              style={{ width: `${stats.total > 0 ? Math.round((stats.promotores / stats.total) * 100) : 0}%` }} 
               className="bg-emerald-500 h-full rounded-l-full transition-all"
               title={`Promotores: ${stats.promotores}`}
             ></div>
             <div 
-              style={{ width: `${Math.round((stats.neutros / stats.total) * 100)}%` }} 
+              style={{ width: `${stats.total > 0 ? Math.round((stats.neutros / stats.total) * 100) : 0}%` }} 
               className="bg-amber-400 h-full transition-all"
               title={`Neutros: ${stats.neutros}`}
             ></div>
             <div 
-              style={{ width: `${Math.round((stats.detratores / stats.total) * 100)}%` }} 
+              style={{ width: `${stats.total > 0 ? Math.round((stats.detratores / stats.total) * 100) : 0}%` }} 
               className="bg-red-500 h-full rounded-r-full transition-all"
               title={`Detratores: ${stats.detratores}`}
             ></div>
@@ -141,15 +155,15 @@ export const CrmPesquisasView: React.FC<CrmPesquisasViewProps> = ({
 
           <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-center text-xs">
             <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-100">
-              <span className="font-bold text-emerald-800 block text-sm">{stats.promotores} ({Math.round((stats.promotores / stats.total) * 100)}%)</span>
+              <span className="font-bold text-emerald-800 block text-sm">{stats.promotores} ({stats.total > 0 ? Math.round((stats.promotores / stats.total) * 100) : 0}%)</span>
               <span className="text-2xs text-emerald-700 font-medium">Promotores (9-10)</span>
             </div>
             <div className="p-2 rounded-lg bg-amber-50 border border-amber-100">
-              <span className="font-bold text-amber-800 block text-sm">{stats.neutros} ({Math.round((stats.neutros / stats.total) * 100)}%)</span>
+              <span className="font-bold text-amber-800 block text-sm">{stats.neutros} ({stats.total > 0 ? Math.round((stats.neutros / stats.total) * 100) : 0}%)</span>
               <span className="text-2xs text-amber-700 font-medium">Neutros (7-8)</span>
             </div>
             <div className="p-2 rounded-lg bg-red-50 border border-red-100">
-              <span className="font-bold text-red-800 block text-sm">{stats.detratores} ({Math.round((stats.detratores / stats.total) * 100)}%)</span>
+              <span className="font-bold text-red-800 block text-sm">{stats.detratores} ({stats.total > 0 ? Math.round((stats.detratores / stats.total) * 100) : 0}%)</span>
               <span className="text-2xs text-red-700 font-medium">Detratores (0-6)</span>
             </div>
           </div>
@@ -351,7 +365,7 @@ export const CrmPesquisasView: React.FC<CrmPesquisasViewProps> = ({
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-blue-500 focus:outline-hidden"
                 >
                   <option value="Pós-Aula Experimental">Pós-Aula Experimental (Atendimento, Professor, Equipamentos)</option>
-                  <option value="Experiência 30 Dias">Primeiros 30 Dias (Adaptação, App VB SPORT, Resultados)</option>
+                  <option value="Experiência 30 Dias">Primeiros 30 Dias (Adaptação, App do Aluno, Resultados)</option>
                   <option value="NPS Semestral Geral">NPS Semestral Geral</option>
                 </select>
               </div>
@@ -359,7 +373,7 @@ export const CrmPesquisasView: React.FC<CrmPesquisasViewProps> = ({
               <div className="rounded-lg bg-slate-50 p-2.5 text-2xs text-slate-600 border border-slate-100 space-y-1">
                 <span className="font-semibold text-slate-700">Prévia da mensagem:</span>
                 <p className="italic">
-                  "Olá {'[Nome]'}! 🌟 Como foi sua experiência na VB SPORT? Poderia responder nossa rápida pesquisa de 3 perguntas para continuarmos evoluindo? Link: https://vbsport.com.br/feedback/..."
+                  "Olá {'[Nome]'}! Como foi sua experiência na nossa unidade GL PRO FIT? Poderia responder nossa rápida pesquisa de 3 perguntas para continuarmos evoluindo? Link: https://glprofit.com.br/feedback/..."
                 </p>
               </div>
 

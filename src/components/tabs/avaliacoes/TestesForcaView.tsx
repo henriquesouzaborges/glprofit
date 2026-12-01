@@ -17,6 +17,10 @@ import {
   Check
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface TestesForcaViewProps {
   student: Student;
@@ -38,7 +42,7 @@ export const TestesForcaView: React.FC<TestesForcaViewProps> = ({ student, onSav
   const STORAGE_KEY = `glprofit_testes_forca_${student?.id || 'default'}`;
 
   const [evaluationDate, setEvaluationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [evaluatorName, setEvaluatorName] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [evaluatorName, setEvaluatorName] = useState('Avaliador Responsável');
   const [studentWeight, setStudentWeight] = useState<number>(() => initialWeightKg || 75);
 
   useEffect(() => {
@@ -96,31 +100,39 @@ export const TestesForcaView: React.FC<TestesForcaViewProps> = ({ student, onSav
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Carrega dados salvos do localStorage
+  // Carrega dados salvos do localStorage e sincroniza com Firestore
   useEffect(() => {
+    const applyParsed = (parsed: any) => {
+      if (!parsed) return;
+      if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
+      if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
+      if (initialWeightKg !== undefined && initialWeightKg > 0) {
+        setStudentWeight(initialWeightKg);
+      } else if (parsed.studentWeight) {
+        setStudentWeight(parsed.studentWeight);
+      }
+      if (parsed.oneRmList) setOneRmList(parsed.oneRmList);
+      if (parsed.pushUpReps !== undefined) setPushUpReps(parsed.pushUpReps);
+      if (parsed.sitUpReps !== undefined) setSitUpReps(parsed.sitUpReps);
+      if (parsed.plankSeconds !== undefined) setPlankSeconds(parsed.plankSeconds);
+      if (parsed.handgripRight !== undefined) setHandgripRight(parsed.handgripRight);
+      if (parsed.handgripLeft !== undefined) setHandgripLeft(parsed.handgripLeft);
+      if (parsed.clinicalNotes) setClinicalNotes(parsed.clinicalNotes);
+    };
+
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
-        if (parsed.evaluatorName) setEvaluatorName(parsed.evaluatorName);
-        if (initialWeightKg !== undefined && initialWeightKg > 0) {
-          setStudentWeight(initialWeightKg);
-        } else if (parsed.studentWeight) {
-          setStudentWeight(parsed.studentWeight);
-        }
-        if (parsed.oneRmList) setOneRmList(parsed.oneRmList);
-        if (parsed.pushUpReps !== undefined) setPushUpReps(parsed.pushUpReps);
-        if (parsed.sitUpReps !== undefined) setSitUpReps(parsed.sitUpReps);
-        if (parsed.plankSeconds !== undefined) setPlankSeconds(parsed.plankSeconds);
-        if (parsed.handgripRight !== undefined) setHandgripRight(parsed.handgripRight);
-        if (parsed.handgripLeft !== undefined) setHandgripLeft(parsed.handgripLeft);
-        if (parsed.clinicalNotes) setClinicalNotes(parsed.clinicalNotes);
-      }
+      if (saved) applyParsed(JSON.parse(saved));
     } catch {
       // Ignora erro de parse
     }
-  }, [STORAGE_KEY]);
+
+    const unsub = subscribeAssessmentSubRecord('testes_forca', student?.id || '', applyParsed, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY
+    });
+    return () => unsub();
+  }, [STORAGE_KEY, student?.id, student?.companyId, student?.empresaId]);
 
   // Equações de predição de 1RM
   const calculateEstimated1Rm = (weight: number, reps: number, formula: 'brzycki' | 'epley' | 'baechle'): number => {
@@ -217,7 +229,9 @@ export const TestesForcaView: React.FC<TestesForcaViewProps> = ({ student, onSav
       savedAt: new Date().toISOString()
     };
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    void saveAssessmentSubRecord('testes_forca', student, payload, {
+      localStorageKey: STORAGE_KEY
+    });
     if (onSave) onSave(payload);
 
     setSavedSuccess(true);

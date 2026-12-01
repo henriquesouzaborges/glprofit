@@ -37,7 +37,7 @@ import {
   Search,
   Settings
 } from 'lucide-react';
-import { Student, AvaliacoesSubTab } from '../../types';
+import { Student, AvaliacoesSubTab, SystemUser, PhysicalAssessmentData } from '../../types';
 import { AvaliacoesFisicasTab as InternalAvaliacoesFisicasTab } from './treino/AvaliacoesFisicasTab';
 import { TreinoPdfReportModal } from './treino/TreinoPdfReportModal';
 import { AnamneseView } from './avaliacoes/AnamneseView';
@@ -73,6 +73,10 @@ interface AvaliacoesFisicasTabProps {
   onSelectStudentId?: (id: string) => void;
   subTab?: AvaliacoesSubTab;
   onSubTabChange?: (subTab: AvaliacoesSubTab) => void;
+  currentUser?: SystemUser | null;
+  assessments?: PhysicalAssessmentData[];
+  onSaveAssessment?: (assessment: PhysicalAssessmentData) => void;
+  onDeleteAssessment?: (id: string) => void;
 }
 
 interface SubTabMeta {
@@ -360,7 +364,11 @@ export const AvaliacoesFisicasTab: React.FC<AvaliacoesFisicasTabProps> = ({
   selectedStudentId: propStudentId,
   onSelectStudentId,
   subTab: propSubTab,
-  onSubTabChange
+  onSubTabChange,
+  currentUser,
+  assessments,
+  onSaveAssessment,
+  onDeleteAssessment
 }) => {
   const [internalStudentId, setInternalStudentId] = useState(propStudentId || students[0]?.id || '');
   const [localSubTab, setLocalSubTab] = useState<AvaliacoesSubTab>('avaliacoes');
@@ -426,7 +434,7 @@ export const AvaliacoesFisicasTab: React.FC<AvaliacoesFisicasTabProps> = ({
           <div>
             <h3 className="text-sm font-bold text-slate-900">Nenhum aluno cadastrado para avaliação física</h3>
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-              Cadastre o primeiro aluno na aba Clientes para realizar avaliações cineantropométricas, bioimpedância e perimetria com armazenamento no Firestore.
+              Cadastre o primeiro aluno na aba Clientes para realizar avaliações cineantropométricas, bioimpedância e perimetria com armazenamento seguro em nuvem.
             </p>
           </div>
         </div>
@@ -442,6 +450,10 @@ export const AvaliacoesFisicasTab: React.FC<AvaliacoesFisicasTabProps> = ({
             if (onSelectStudentId) onSelectStudentId(id);
           }}
           onNavigateToConfig={() => handleSubTabClick('configuracoes')}
+          currentUser={currentUser}
+          assessments={assessments}
+          onSaveAssessment={onSaveAssessment}
+          onDeleteAssessment={onDeleteAssessment}
         />
       )}
 
@@ -693,6 +705,10 @@ export const AvaliacoesFisicasTab: React.FC<AvaliacoesFisicasTabProps> = ({
                   if (onSelectStudentId) onSelectStudentId(id);
                 }}
                 onExportPdf={() => setShowPdfModal(true)}
+                currentUser={currentUser}
+                assessments={assessments}
+                onSaveAssessment={onSaveAssessment}
+                onDeleteAssessment={onDeleteAssessment}
               />
             </div>
           </div>

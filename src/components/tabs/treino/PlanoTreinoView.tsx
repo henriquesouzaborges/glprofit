@@ -46,7 +46,17 @@ import { PlanoTreinoConfigModal, PlanoTreinoSettings, DEFAULT_PLAN_SETTINGS } fr
 import { PlanoTreinoVideoSelectorModal } from './PlanoTreinoVideoSelectorModal';
 import { PlanoTreinoMaterialSelector } from './PlanoTreinoMaterialSelector';
 import { PlanoTreinoDurationStepper } from './PlanoTreinoDurationStepper';
-import { syncCollectionToFirestore } from '../../../services/firebaseDbService';
+import { where } from 'firebase/firestore';
+import {
+  auth,
+  deleteDocFromFirestore,
+  subscribeToFirestoreCollection,
+  syncCollectionToFirestore
+} from '../../../services/firebaseDbService';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface PlanoTreinoViewProps {
   students?: Student[];
@@ -97,7 +107,7 @@ export const INITIAL_LESSON_PLANS: LessonPlan[] = [
     modality: 'Treinamento Funcional',
     targetType: 'turma',
     targetName: 'Turma Intermediária Geral (01/10/2025)',
-    instructor: 'Prof. Gianluca Marinho (CREF 112001-G/SP)',
+    instructor: 'Equipe Técnica',
     mainObjectives: 'Desenvolvimento de capacidade aeróbia, potência de membros inferiores, ativação e estabilização de core, agilidade motora.',
     objectivesReachedStatus: 'atingido',
     objectivesReachedNotes: '90% dos alunos completaram as 3 atividades dentro dos tempos estipulados com excelente postura.',
@@ -156,7 +166,7 @@ export const INITIAL_LESSON_PLANS: LessonPlan[] = [
     modality: 'Musculação / Funcional',
     targetType: 'aluno',
     targetName: 'Beatriz Nogueira Silva',
-    instructor: 'Prof. Gianluca Marinho (CREF 112001-G/SP)',
+    instructor: 'Equipe Técnica',
     mainObjectives: 'Aprendizagem motora dos padrões fundamentais (agachar, empurrar e puxar), controle neuromuscular e postura segura.',
     objectivesReachedStatus: 'atingido',
     objectivesReachedNotes: 'Aluna conseguiu executar com excelência a postura sem queixa de dores.',
@@ -254,8 +264,52 @@ export const PlanoTreinoView: React.FC<PlanoTreinoViewProps> = ({
   });
 
   useEffect(() => {
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-  }, [settings]);
+    const companyId = currentUser?.companyId || currentUser?.empresaId;
+    const unsubSettings = subscribeAssessmentSubRecord<PlanoTreinoSettings>(
+      'lesson_plan_settings',
+      'company_global',
+      (payload) => {
+        if (payload) setSettings(payload);
+      },
+      { companyId, localStorageKey: SETTINGS_STORAGE_KEY }
+    );
+    return () => unsubSettings();
+  }, [currentUser?.companyId, currentUser?.empresaId]);
+
+  const resolvedCompanyId = (currentUser?.companyId || currentUser?.empresaId || 'matriz-gl-pro-fit').trim();
+  const isMasterOperator =
+    currentUser?.role === 'admin' ||
+    (currentUser?.email || '').trim().toLowerCase() === 'glprofit.adm@gmail.com';
+  const lessonPlansHydratedRef = React.useRef(false);
+
+  useEffect(() => {
+    if (!auth?.currentUser) return;
+    const constraints = !isMasterOperator && resolvedCompanyId
+      ? [where('companyId', '==', resolvedCompanyId)]
+      : undefined;
+    const unsub = subscribeToFirestoreCollection<LessonPlan>('lesson_plans', (items) => {
+      lessonPlansHydratedRef.current = true;
+      if (Array.isArray(items) && items.length > 0) {
+        const scoped = !isMasterOperator && resolvedCompanyId
+          ? items.filter((p: any) => !p.companyId || p.companyId === resolvedCompanyId)
+          : items;
+        if (scoped.length > 0) {
+          setPlans(scoped);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(scoped));
+          } catch {}
+        }
+      }
+    }, undefined, undefined, constraints);
+    return () => unsub();
+  }, [resolvedCompanyId, isMasterOperator]);
+
+  useEffect(() => {
+    void saveAssessmentSubRecord('lesson_plan_settings', 'company_global', settings, {
+      companyId: currentUser?.companyId || currentUser?.empresaId,
+      localStorageKey: SETTINGS_STORAGE_KEY
+    });
+  }, [settings, currentUser?.companyId, currentUser?.empresaId]);
 
   // Formulário de edição/criação
   const [editingPlan, setEditingPlan] = useState<LessonPlan | null>(null);
@@ -267,8 +321,19 @@ export const PlanoTreinoView: React.FC<PlanoTreinoViewProps> = ({
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(plans));
-    syncCollectionToFirestore('lesson_plans', plans);
-  }, [plans]);
+    if (!auth?.currentUser || !lessonPlansHydratedRef.current) return;
+    const toSync = plans
+      .filter((p: any) => !p.id?.startsWith('lp-01') && !p.id?.startsWith('lp-02'))
+      .map((p: any) => ({
+        ...p,
+        companyId: p.companyId || resolvedCompanyId,
+        empresaId: p.empresaId || p.companyId || resolvedCompanyId
+      }))
+      .filter((p: any) => isMasterOperator || p.companyId === resolvedCompanyId);
+    if (toSync.length > 0) {
+      syncCollectionToFirestore('lesson_plans', toSync);
+    }
+  }, [plans, resolvedCompanyId, isMasterOperator]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -318,7 +383,7 @@ export const PlanoTreinoView: React.FC<PlanoTreinoViewProps> = ({
   const handleOpenCreateModal = (preset?: 'planilha' | 'vazio') => {
     const defaultInstructor = currentUser?.name 
       ? `Prof. ${currentUser.name}` 
-      : 'Prof. Gianluca Marinho (CREF 112001-G/SP)';
+      : 'Professor Responsável';
 
     const todayStr = new Date().toISOString().slice(0, 10);
 
@@ -455,7 +520,7 @@ export const PlanoTreinoView: React.FC<PlanoTreinoViewProps> = ({
 
   const handleDuplicatePlan = (plan: LessonPlan) => {
     const todayStr = new Date().toISOString().slice(0, 10);
-    const duplicated: LessonPlan = {
+    const duplicated: LessonPlan & { companyId?: string; empresaId?: string } = {
       ...JSON.parse(JSON.stringify(plan)),
       id: `lp-${Date.now()}`,
       title: `${plan.title} (Cópia)`,
@@ -464,8 +529,11 @@ export const PlanoTreinoView: React.FC<PlanoTreinoViewProps> = ({
       objectivesReachedStatus: 'pendente',
       objectivesReachedNotes: '',
       classObservations: '',
-      createdAt: todayStr
+      createdAt: todayStr,
+      companyId: resolvedCompanyId,
+      empresaId: resolvedCompanyId
     };
+    lessonPlansHydratedRef.current = true;
     setPlans(prev => [duplicated, ...prev]);
     setSelectedPlanId(duplicated.id);
     showToast('Plano de treino duplicado com sucesso!');
@@ -477,6 +545,7 @@ export const PlanoTreinoView: React.FC<PlanoTreinoViewProps> = ({
       return;
     }
     setPlans(prev => prev.filter(p => p.id !== planId));
+    void deleteDocFromFirestore('lesson_plans', planId).catch(() => {});
     if (viewingPlanId === planId) {
       setViewingPlanId(null);
     }
@@ -500,11 +569,14 @@ export const PlanoTreinoView: React.FC<PlanoTreinoViewProps> = ({
     const cooldownTime = Number(editingPlan.cooldown?.durationMinutes) || 0;
     const computedTotal = warmupTime + activitiesTime + cooldownTime;
 
-    const finalizedPlan: LessonPlan = {
+    const finalizedPlan: LessonPlan & { companyId?: string; empresaId?: string } = {
       ...editingPlan,
-      totalDurationMinutes: computedTotal
+      totalDurationMinutes: computedTotal,
+      companyId: (editingPlan as any).companyId || resolvedCompanyId,
+      empresaId: (editingPlan as any).empresaId || resolvedCompanyId
     };
 
+    lessonPlansHydratedRef.current = true;
     setPlans(prev => {
       const index = prev.findIndex(p => p.id === finalizedPlan.id);
       if (index >= 0) {
@@ -528,13 +600,16 @@ export const PlanoTreinoView: React.FC<PlanoTreinoViewProps> = ({
     status: 'atingido' | 'parcial' | 'pendente' | 'nao_atingido', 
     observations: string
   ) => {
+    lessonPlansHydratedRef.current = true;
     setPlans(prev => prev.map(p => {
       if (p.id === planId) {
         return {
           ...p,
           objectivesReachedStatus: status,
           classObservations: observations,
-          status: status === 'atingido' || status === 'parcial' ? 'concluido' : p.status
+          status: status === 'atingido' || status === 'parcial' ? 'concluido' : p.status,
+          companyId: (p as any).companyId || resolvedCompanyId,
+          empresaId: (p as any).empresaId || resolvedCompanyId
         };
       }
       return p;

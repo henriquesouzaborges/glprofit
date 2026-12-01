@@ -39,10 +39,13 @@ import {
   LineChart,
   Sparkles
 } from 'lucide-react';
-import { Student, WellnessCheckin, CheckinPeriod } from '../../../types';
+import { Student, WellnessCheckin, CheckinPeriod, SystemUser } from '../../../types';
 import { IndividualMetricChart, MetricDataPoint } from './IndividualMetricChart';
 import { AnaliseAiReportCard } from './AnaliseAiReportCard';
 import { SelectedChartSummary, AnaliseGlobalContext } from '../../../services/analiseAiService';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { auth, db } from '../../../services/firebaseDbService';
+import { makeSafeDocId, resolveActiveTenantContext } from '../../../services/assessmentService';
 
 interface AnaliseViewProps {
   students: Student[];
@@ -51,6 +54,7 @@ interface AnaliseViewProps {
   onSelectStudentId: (id: string) => void;
   onNavigateToCheckin: () => void;
   onNavigateToPainMap: () => void;
+  currentUser?: SystemUser | null;
 }
 
 export interface StudentLoadRisk {
@@ -103,10 +107,23 @@ export const AnaliseView: React.FC<AnaliseViewProps> = ({
   selectedStudentId,
   onSelectStudentId,
   onNavigateToCheckin,
-  onNavigateToPainMap
+  onNavigateToPainMap,
+  currentUser
 }) => {
   // Multi-select filters state
-  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([selectedStudentId]);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>(() =>
+    selectedStudentId && students.some(s => s.id === selectedStudentId) ? [selectedStudentId] : []
+  );
+
+  useEffect(() => {
+    setSelectedStudentIds(prev => {
+      const validIds = new Set(students.map(s => s.id));
+      const filtered = prev.filter(id => validIds.has(id));
+      if (filtered.length > 0) return filtered;
+      if (selectedStudentId && validIds.has(selectedStudentId)) return [selectedStudentId];
+      return [];
+    });
+  }, [students, selectedStudentId]);
   const [selectedPeriods, setSelectedPeriods] = useState<CheckinPeriod[]>(['manha', 'tarde', 'noite']);
   const [dateRangeFilter, setDateRangeFilter] = useState<'7d' | '14d' | '28d' | 'todos' | 'custom'>('14d');
   const [customStartDate, setCustomStartDate] = useState<string>('');
@@ -143,6 +160,33 @@ export const AnaliseView: React.FC<AnaliseViewProps> = ({
   const [tempStrainThreshold, setTempStrainThreshold] = useState<number>(criticalStrainThreshold);
   const [settingsSavedToast, setSettingsSavedToast] = useState(false);
 
+  const thresholdsDocId = useMemo(() => {
+    const tenant = resolveActiveTenantContext(currentUser);
+    const cid = tenant.companyId || 'matriz-gl-pro-fit';
+    return makeSafeDocId(`wellness_thresholds_${cid}`);
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!auth?.currentUser) return;
+    const unsub = onSnapshot(
+      doc(db, 'system_settings', thresholdsDocId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as any;
+        if (typeof data.criticalMonotony === 'number') {
+          setCriticalMonotonyThreshold(data.criticalMonotony);
+          localStorage.setItem('glfit_critical_monotony', String(data.criticalMonotony));
+        }
+        if (typeof data.criticalStrain === 'number') {
+          setCriticalStrainThreshold(data.criticalStrain);
+          localStorage.setItem('glfit_critical_strain', String(data.criticalStrain));
+        }
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [thresholdsDocId]);
+
   // Sync temp values when opening settings modal
   useEffect(() => {
     if (showSettingsModal) {
@@ -157,6 +201,20 @@ export const AnaliseView: React.FC<AnaliseViewProps> = ({
     setCriticalStrainThreshold(tempStrainThreshold);
     localStorage.setItem('glfit_critical_monotony', tempMonotonyThreshold.toString());
     localStorage.setItem('glfit_critical_strain', tempStrainThreshold.toString());
+    if (auth?.currentUser) {
+      const tenant = resolveActiveTenantContext(currentUser);
+      setDoc(
+        doc(db, 'system_settings', thresholdsDocId),
+        {
+          id: thresholdsDocId,
+          companyId: tenant.companyId || 'matriz-gl-pro-fit',
+          criticalMonotony: tempMonotonyThreshold,
+          criticalStrain: tempStrainThreshold,
+          updatedAt: new Date().toISOString()
+        },
+        { merge: true }
+      ).catch(() => {});
+    }
     setShowSettingsModal(false);
     setSettingsSavedToast(true);
     setTimeout(() => setSettingsSavedToast(false), 3000);
@@ -1090,7 +1148,11 @@ export const AnaliseView: React.FC<AnaliseViewProps> = ({
               >
                 <div className="flex items-center gap-2 truncate">
                   <span className="truncate">
-                    {selectedStudentIds.length === students.length
+                    {students.length === 0
+                      ? 'Nenhum aluno cadastrado'
+                      : selectedStudentIds.length === 0
+                      ? 'Selecionar aluno(s)'
+                      : selectedStudentIds.length === students.length
                       ? 'Todos os alunos selecionados'
                       : selectedStudentIds.length === 1
                       ? students.find(s => s.id === selectedStudentIds[0])?.name || '1 aluno selecionado'
@@ -1145,45 +1207,51 @@ export const AnaliseView: React.FC<AnaliseViewProps> = ({
 
                     {/* Lista com Checkboxes */}
                     <div className="max-h-56 overflow-y-auto custom-scrollbar space-y-1 pr-1">
-                      {students
-                        .filter(std => !studentSearchTerm || std.name.toLowerCase().includes(studentSearchTerm.toLowerCase()))
-                        .map(std => {
-                          const isSelected = selectedStudentIds.includes(std.id);
-                          const risk = studentRiskMap.get(std.id);
-                          const isCritical = risk?.isCritical;
+                      {students.length === 0 ? (
+                        <div className="py-4 text-center text-xs text-slate-400">
+                          Nenhum aluno cadastrado ainda.
+                        </div>
+                      ) : (
+                        students
+                          .filter(std => !studentSearchTerm || std.name.toLowerCase().includes(studentSearchTerm.toLowerCase()))
+                          .map(std => {
+                            const isSelected = selectedStudentIds.includes(std.id);
+                            const risk = studentRiskMap.get(std.id);
+                            const isCritical = risk?.isCritical;
 
-                          return (
-                            <button
-                              key={std.id}
-                              type="button"
-                              onClick={() => handleToggleStudent(std.id)}
-                              className={`flex items-center justify-between gap-2 w-full p-2 rounded-xl text-xs transition-colors cursor-pointer border ${
-                                isCritical
-                                  ? isSelected
-                                    ? 'bg-rose-50/90 text-rose-950 border-rose-400 font-bold'
-                                    : 'bg-white text-rose-900 border-rose-200 hover:bg-rose-50/50'
-                                  : isSelected
-                                  ? 'bg-blue-50/80 text-blue-950 border-blue-300 font-bold'
-                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 truncate">
-                                {isSelected ? (
-                                  <CheckSquare className={`w-4 h-4 shrink-0 ${isCritical ? 'text-rose-600' : 'text-blue-700'}`} />
-                                ) : (
-                                  <Square className={`w-4 h-4 shrink-0 ${isCritical ? 'text-rose-400' : 'text-slate-300'}`} />
+                            return (
+                              <button
+                                key={std.id}
+                                type="button"
+                                onClick={() => handleToggleStudent(std.id)}
+                                className={`flex items-center justify-between gap-2 w-full p-2 rounded-xl text-xs transition-colors cursor-pointer border ${
+                                  isCritical
+                                    ? isSelected
+                                      ? 'bg-rose-50/90 text-rose-950 border-rose-400 font-bold'
+                                      : 'bg-white text-rose-900 border-rose-200 hover:bg-rose-50/50'
+                                    : isSelected
+                                    ? 'bg-blue-50/80 text-blue-950 border-blue-300 font-bold'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 truncate">
+                                  {isSelected ? (
+                                    <CheckSquare className={`w-4 h-4 shrink-0 ${isCritical ? 'text-rose-600' : 'text-blue-700'}`} />
+                                  ) : (
+                                    <Square className={`w-4 h-4 shrink-0 ${isCritical ? 'text-rose-400' : 'text-slate-300'}`} />
+                                  )}
+                                  <span className="truncate">{std.name}</span>
+                                </div>
+
+                                {isCritical && (
+                                  <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md bg-rose-600 text-white shrink-0">
+                                    CRÍTICO
+                                  </span>
                                 )}
-                                <span className="truncate">{std.name}</span>
-                              </div>
-
-                              {isCritical && (
-                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md bg-rose-600 text-white shrink-0">
-                                  CRÍTICO
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
+                              </button>
+                            );
+                          })
+                      )}
                     </div>
 
                     {/* Rodapé da Lista Suspensa */}

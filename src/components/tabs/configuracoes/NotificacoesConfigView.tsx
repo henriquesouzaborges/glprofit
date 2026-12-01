@@ -45,11 +45,9 @@ export const NotificacoesConfigView: React.FC = () => {
   };
 
   const handleToggle = (key: keyof PushNotificationPreferences) => {
-    setPreferences(prev => {
-      const next = { ...prev, [key]: !prev[key] };
-      savePushNotificationPreferences(next);
-      return next;
-    });
+    const next = { ...preferences, [key]: !preferences[key] };
+    setPreferences(next);
+    savePushNotificationPreferences(next);
   };
 
   const handleResetDefaults = () => {

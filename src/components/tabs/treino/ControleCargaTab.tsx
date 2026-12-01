@@ -19,15 +19,18 @@ import {
   Smartphone,
   CheckCheck
 } from 'lucide-react';
-import { Student, WorkoutPlan } from '../../../types';
-import { INITIAL_LOAD_LOGS } from './exerciseDatabase';
-import { INITIAL_WORKOUTS } from '../../../mockData';
+import { Student, WorkoutPlan, ExerciseLoadLog, SystemUser } from '../../../types';
+import { workoutService, LOAD_HISTORY_UPDATED_EVENT } from '../../../services/workoutService';
 import { TreinoPdfReportModal } from './TreinoPdfReportModal';
 import { WhatsAppReminderModal, WhatsAppReminderConfig } from './WhatsAppReminderModal';
 
 interface ControleCargaTabProps {
   students: Student[];
   workouts?: WorkoutPlan[];
+  loadLogs?: ExerciseLoadLog[];
+  onRecordLoadLogs?: (logs: ExerciseLoadLog[]) => void;
+  onNavigateToTreinoDoDia?: () => void;
+  currentUser?: SystemUser | null;
   selectedStudentId?: string;
   onSelectStudentId?: (id: string) => void;
   onExportPdf?: () => void;
@@ -36,47 +39,57 @@ interface ControleCargaTabProps {
 export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({ 
   students,
   workouts = [],
+  loadLogs: propLoadLogs,
+  onRecordLoadLogs,
+  onNavigateToTreinoDoDia,
+  currentUser,
   selectedStudentId: propStudentId,
   onSelectStudentId,
   onExportPdf
 }) => {
-  // Safe fallback to mock workouts if prop is empty
-  const allWorkouts = useMemo(() => {
-    return (workouts && workouts.length > 0) ? workouts : INITIAL_WORKOUTS;
-  }, [workouts]);
+  const allWorkouts = useMemo(() => workouts || [], [workouts]);
 
-  const [localStudentId, setLocalStudentId] = useState(students[0]?.id || 'std-1');
-  const selectedStudentId = propStudentId || localStudentId;
+  const [localStudentId, setLocalStudentId] = useState(students[0]?.id || '');
+  const selectedStudentId = propStudentId || localStudentId || students[0]?.id || '';
   const [internalPdfModalOpen, setInternalPdfModalOpen] = useState(false);
 
   const handleStudentChange = (id: string) => {
     setLocalStudentId(id);
     if (onSelectStudentId) onSelectStudentId(id);
   };
-  const [logsState, setLogsState] = useState<{ [studentId: string]: any[] }>(INITIAL_LOAD_LOGS);
+
+  const [serviceLogsTick, setServiceLogsTick] = useState(0);
+  useEffect(() => {
+    const refreshLogs = () => setServiceLogsTick(t => t + 1);
+    window.addEventListener(LOAD_HISTORY_UPDATED_EVENT, refreshLogs);
+    window.addEventListener('storage', refreshLogs);
+    return () => {
+      window.removeEventListener(LOAD_HISTORY_UPDATED_EVENT, refreshLogs);
+      window.removeEventListener('storage', refreshLogs);
+    };
+  }, []);
+
+  const allRealLogs = useMemo(() => {
+    const source = propLoadLogs !== undefined ? propLoadLogs : workoutService.getLoadHistory();
+    return (source || []).filter(
+      l =>
+        l &&
+        !(l as any).isBaseline &&
+        !String(l.id || '').startsWith('prescribed-base-') &&
+        Number(l.weightKg) > 0
+    );
+  }, [propLoadLogs, serviceLogsTick]);
 
   // WhatsApp Reminder State
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
-  const [whatsAppConfigs, setWhatsAppConfigs] = useState<{ [studentId: string]: WhatsAppReminderConfig }>({
-    'std-1': {
-      studentId: 'std-1',
-      enabled: true,
-      phone: '(11) 98765-4321',
-      triggerType: 'on_new_load',
-      weeklyDay: 'Segunda-feira',
-      weeklyTime: '08:00',
-      includePrMetrics: true,
-      includeAppLink: true,
-      customGreeting: 'Fala'
-    }
-  });
+  const [whatsAppConfigs, setWhatsAppConfigs] = useState<{ [studentId: string]: WhatsAppReminderConfig }>({});
   const [notifyViaWhatsAppOnSubmit, setNotifyViaWhatsAppOnSubmit] = useState(true);
   const [whatsAppToast, setWhatsAppToast] = useState<{ show: boolean; message: string; phone?: string; text?: string } | null>(null);
 
   const currentWhatsAppConfig = whatsAppConfigs[selectedStudentId] || {
     studentId: selectedStudentId,
     enabled: true,
-    phone: students.find(s => s.id === selectedStudentId)?.phone || '(11) 98765-4321',
+    phone: students.find(s => s.id === selectedStudentId)?.phone || '',
     triggerType: 'on_new_load',
     weeklyDay: 'Segunda-feira',
     weeklyTime: '08:00',
@@ -151,9 +164,9 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
     return Array.from(map.values());
   }, [studentWorkouts]);
 
-  // Currently selected exercise state
+  // Currently selected exercise state (no hardcoded fictional exercise fallback)
   const [selectedExercise, setSelectedExercise] = useState<string>(() => {
-    return prescribedExercises[0]?.name || 'Supino Reto com Barra Olímpica';
+    return prescribedExercises[0]?.name || '';
   });
 
   // Automatically update selectedExercise when student changes or prescribed list changes
@@ -165,77 +178,59 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
       if (!exists) {
         setSelectedExercise(prescribedExercises[0].name);
       }
+    } else if (selectedExercise) {
+      setSelectedExercise('');
     }
-  }, [selectedStudentId, prescribedExercises]);
+  }, [selectedStudentId, prescribedExercises, selectedExercise]);
 
   const currentPrescribed = useMemo(() => {
+    if (!selectedExercise) return undefined;
     return prescribedExercises.find(
       e => e.name.toLowerCase() === selectedExercise.toLowerCase()
     );
   }, [prescribedExercises, selectedExercise]);
 
-  // 1RM calculation: Epley formula
+  // 1RM calculation: Epley formula (returns 0 if no positive weight/reps)
   const calculate1RM = (weight: number, reps: number) => {
+    if (!weight || weight <= 0 || !reps || reps <= 0) return 0;
     if (reps <= 1) return weight;
     return Math.round(weight * (1 + 0.0333 * reps) * 10) / 10;
   };
 
-  // Student historical logs for the selected student
-  const studentLogs = logsState[selectedStudentId] || [];
+  // Student real historical logs (only created after workout completion in Treino do Dia / persisted execution)
+  const studentLogs = useMemo(() => {
+    return allRealLogs.filter(l => l.studentId === selectedStudentId);
+  }, [allRealLogs, selectedStudentId]);
 
-  // Logs specifically for the currently selected exercise
+  // Logs specifically for the currently selected exercise (NEVER generates fake baseline from prescription)
   const exerciseLogs = useMemo(() => {
-    const existing = studentLogs.filter(
+    if (!selectedExercise) return [];
+    return studentLogs.filter(
       l => l.exerciseName.toLowerCase() === selectedExercise.toLowerCase()
     );
+  }, [studentLogs, selectedExercise]);
 
-    if (existing.length > 0) return existing;
+  const hasRecordedLogs = exerciseLogs.length > 0;
 
-    // If no manual load logs exist yet, build initial baseline from prescription
-    if (currentPrescribed && currentPrescribed.prescribedWeightKg > 0) {
-      const numReps = parseInt(currentPrescribed.prescribedReps) || 10;
-      return [{
-        id: `prescribed-base-${currentPrescribed.id}`,
-        studentId: selectedStudentId,
-        exerciseName: currentPrescribed.name,
-        date: studentWorkouts[0]?.startDate || new Date().toISOString().slice(0, 10),
-        weightKg: currentPrescribed.prescribedWeightKg,
-        reps: numReps,
-        estimated1RM: calculate1RM(currentPrescribed.prescribedWeightKg, numReps),
-        rpe: 8,
-        isBaseline: true
-      }];
-    }
-
-    return [];
-  }, [studentLogs, selectedExercise, currentPrescribed, selectedStudentId, studentWorkouts]);
-
-  // Determine latest registered load and reps
+  // Determine latest REAL registered load and reps (no fictional 60kg / 8 reps fallback)
   const latestRecordedLoad = useMemo(() => {
     if (exerciseLogs.length > 0) {
       const last = exerciseLogs[exerciseLogs.length - 1];
-      const parsedReps = typeof last.reps === 'number' ? last.reps : parseInt(String(last.reps)) || 8;
+      const parsedReps = typeof last.reps === 'number' ? last.reps : parseInt(String(last.reps)) || 0;
       return {
         weight: last.weightKg,
         reps: parsedReps,
         date: last.date
       };
     }
-    if (currentPrescribed && currentPrescribed.prescribedWeightKg > 0) {
-      return {
-        weight: currentPrescribed.prescribedWeightKg,
-        reps: parseInt(currentPrescribed.prescribedReps) || 10,
-        date: studentWorkouts[0]?.startDate || new Date().toISOString().slice(0, 10)
-      };
-    }
     return {
-      weight: 60,
-      reps: 8,
-      date: new Date().toISOString().slice(0, 10)
+      weight: 0,
+      reps: 0,
+      date: ''
     };
-  }, [exerciseLogs, currentPrescribed, studentWorkouts]);
+  }, [exerciseLogs]);
 
-  // 1RM Calculator State: responds dynamically to selected exercise!
+  // 1RM Calculator State: responds dynamically to real completed exercise logs
   const [calcWeight, setCalcWeight] = useState<number>(latestRecordedLoad.weight);
   const [calcReps, setCalcReps] = useState<number>(latestRecordedLoad.reps);
 
@@ -252,36 +247,52 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
   const [newLogExercise, setNewLogExercise] = useState(selectedExercise);
   const [newLogDate, setNewLogDate] = useState(new Date().toISOString().slice(0, 10));
   const [newLogWeight, setNewLogWeight] = useState<number>(latestRecordedLoad.weight);
-  const [newLogReps, setNewLogReps] = useState<number>(latestRecordedLoad.reps);
+  const [newLogReps, setNewLogReps] = useState<number>(latestRecordedLoad.reps || 8);
   const [newLogRpe, setNewLogRpe] = useState<number>(8.5);
 
   // Keep modal in sync with selected exercise when opening
   useEffect(() => {
     if (showAddLog) {
-      setNewLogExercise(selectedExercise);
-      setNewLogWeight(latestRecordedLoad.weight);
-      setNewLogReps(latestRecordedLoad.reps);
+      setNewLogExercise(selectedExercise || prescribedExercises[0]?.name || '');
+      setNewLogWeight(latestRecordedLoad.weight > 0 ? latestRecordedLoad.weight : (currentPrescribed?.prescribedWeightKg || 0));
+      setNewLogReps(latestRecordedLoad.reps > 0 ? latestRecordedLoad.reps : (parseInt(currentPrescribed?.prescribedReps || '8', 10) || 8));
     }
-  }, [showAddLog, selectedExercise, latestRecordedLoad]);
+  }, [showAddLog, selectedExercise, latestRecordedLoad, prescribedExercises, currentPrescribed]);
+
+  const currentStudent = students.find(s => s.id === selectedStudentId);
 
   const handleAddLogSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedStudentId || !newLogExercise || newLogWeight <= 0 || newLogReps <= 0) return;
+
     const est1RM = calculate1RM(newLogWeight, newLogReps);
-    const newEntry = {
-      id: `log-${Date.now()}`,
+    const resolvedCompanyId =
+      currentStudent?.companyId ||
+      currentStudent?.empresaId ||
+      currentUser?.companyId ||
+      currentUser?.empresaId;
+
+    const newEntry: ExerciseLoadLog = {
+      id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       studentId: selectedStudentId,
+      studentUserId: currentStudent?.registeredUserId,
+      companyId: resolvedCompanyId,
+      empresaId: resolvedCompanyId,
       exerciseName: newLogExercise,
       date: newLogDate,
+      completedAt: new Date().toISOString(),
       weightKg: newLogWeight,
       reps: newLogReps,
       estimated1RM: est1RM,
-      rpe: newLogRpe
+      rpe: newLogRpe,
+      source: 'manual'
     };
 
-    setLogsState(prev => ({
-      ...prev,
-      [selectedStudentId]: [...(prev[selectedStudentId] || []), newEntry]
-    }));
+    if (onRecordLoadLogs) {
+      onRecordLoadLogs([newEntry]);
+    } else {
+      workoutService.recordCompletedWorkoutLogs([newEntry]);
+    }
 
     if (newLogExercise !== selectedExercise) {
       setSelectedExercise(newLogExercise);
@@ -292,7 +303,7 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
       const studentFirstName = currentStudent?.name ? currentStudent.name.split(' ')[0] : 'Aluno';
       const cleanPhone = (currentWhatsAppConfig.phone || currentStudent?.phone || '').replace(/\D/g, '');
       const formattedPhone = cleanPhone.startsWith('55') ? cleanPhone : `55${cleanPhone}`;
-      const msg = `Fala, ${studentFirstName}! 🏋️‍♂️ O Prof. Gianluca Marinho acabou de registrar sua nova carga no *${newLogExercise}*: *${newLogWeight} kg* (${newLogReps} reps) com 1RM estimado em *${est1RM} kg*! 💪 Acesse sua ficha completa: https://app.glprofit.com.br/cargas`;
+      const msg = `Fala, ${studentFirstName}! 🏋️‍♂️ Seu treinador acabou de registrar sua nova carga no *${newLogExercise}*: *${newLogWeight} kg* (${newLogReps} reps) com 1RM estimado em *${est1RM} kg*! 💪`;
 
       setWhatsAppToast({
         show: true,
@@ -308,13 +319,13 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
     setShowAddLog(false);
   };
 
-  const currentStudent = students.find(s => s.id === selectedStudentId);
-
-  // KPIs
-  const max1RM = exerciseLogs.reduce((max, cur) => Math.max(max, cur.estimated1RM || 0), 0);
-  const latestWeight = exerciseLogs.length > 0 ? exerciseLogs[exerciseLogs.length - 1].weightKg : (currentPrescribed?.prescribedWeightKg || 0);
-  const initialWeight = exerciseLogs.length > 0 ? exerciseLogs[0].weightKg : (currentPrescribed?.prescribedWeightKg || 0);
-  const progressionKg = latestWeight - initialWeight;
+  // KPIs — strictly 0 / empty until real workout logs exist
+  const max1RM = hasRecordedLogs
+    ? exerciseLogs.reduce((max, cur) => Math.max(max, cur.estimated1RM || 0), 0)
+    : 0;
+  const latestWeight = hasRecordedLogs ? exerciseLogs[exerciseLogs.length - 1].weightKg : 0;
+  const initialWeight = hasRecordedLogs ? exerciseLogs[0].weightKg : 0;
+  const progressionKg = hasRecordedLogs ? latestWeight - initialWeight : 0;
 
   // Filter dropdown items
   const muscleGroups = useMemo(() => {
@@ -375,32 +386,38 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
               onChange={(e) => handleStudentChange(e.target.value)}
               className="w-full sm:w-auto rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-blue-600 focus:outline-hidden"
             >
-              {students.map(s => (
-                <option key={s.id} value={s.id}>{s.name} ({s.code || 'GL'})</option>
-              ))}
+              {students.length === 0 ? (
+                <option value="">Nenhum aluno cadastrado</option>
+              ) : (
+                students.map(s => (
+                  <option key={s.id} value={s.id}>{s.name} ({s.code || 'GL'})</option>
+                ))
+              )}
             </select>
           </div>
 
           <button
             type="button"
+            disabled={!selectedStudentId}
             onClick={() => setShowWhatsAppModal(true)}
-            className="self-end px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all shrink-0 active:scale-98 cursor-pointer relative"
+            className="self-end px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all shrink-0 active:scale-98 cursor-pointer relative"
             title="Configurar Lembrete Automático via WhatsApp para o Aluno"
           >
             <MessageCircle className="w-4 h-4 fill-white text-emerald-600" />
             <span>Lembrete WhatsApp</span>
-            {currentWhatsAppConfig.enabled && (
+            {currentWhatsAppConfig.enabled && selectedStudentId && (
               <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse absolute -top-0.5 -right-0.5" />
             )}
           </button>
 
           <button
             type="button"
+            disabled={!selectedStudentId}
             onClick={() => {
               if (onExportPdf) onExportPdf();
               else setInternalPdfModalOpen(true);
             }}
-            className="self-end px-3.5 py-2 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all shrink-0 active:scale-98 cursor-pointer"
+            className="self-end px-3.5 py-2 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all shrink-0 active:scale-98 cursor-pointer"
             title="Exportar Relatório PDF das Cargas e 1RM do Aluno"
           >
             <FileText className="w-4 h-4" />
@@ -409,8 +426,9 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
 
           <button
             type="button"
+            disabled={!selectedStudentId}
             onClick={() => setShowAddLog(true)}
-            className="self-end px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all shrink-0 active:scale-98"
+            className="self-end px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all shrink-0 active:scale-98"
           >
             <Plus className="w-4 h-4" />
             <span>Registrar Carga</span>
@@ -543,7 +561,7 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
                     );
                     const latestWeightForEx = logsForEx.length > 0 
                       ? logsForEx[logsForEx.length - 1].weightKg 
-                      : ex.prescribedWeightKg;
+                      : 0;
 
                     return (
                       <button
@@ -572,11 +590,11 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
                         </div>
 
                         <div className="text-right shrink-0">
-                          <span className="text-[11px] font-black text-slate-900 block">
-                            {latestWeightForEx} kg
+                          <span className={`text-[11px] font-black block ${latestWeightForEx > 0 ? 'text-slate-900' : 'text-slate-400'}`}>
+                            {latestWeightForEx > 0 ? `${latestWeightForEx} kg` : 'Sem treino'}
                           </span>
                           <span className="text-[9px] text-slate-400">
-                            {ex.prescribedSets}x {ex.prescribedReps}
+                            {ex.prescribedSets}x {ex.prescribedReps}{ex.prescribedWeightKg > 0 ? ` • Presc: ${ex.prescribedWeightKg}kg` : ''}
                           </span>
                         </div>
                       </button>
@@ -587,7 +605,7 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
 
               {/* Footer */}
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <span>Aluno: <strong>{currentStudent?.name}</strong></span>
+                <span>Aluno: <strong>{currentStudent?.name || 'Nenhum'}</strong></span>
                 <button
                   type="button"
                   onClick={() => setIsFilterDropdownOpen(false)}
@@ -602,7 +620,7 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
         </div>
 
         <div className="text-xs text-slate-400 font-medium">
-          Escolha um exercício prescrito para visualizar o histórico de carga e 1RM
+          Cargas e 1RM exibidos somente após conclusão de treinos no Treino do Dia
         </div>
       </div>
 
@@ -610,43 +628,51 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         
         <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
-          <div className="text-xs font-semibold text-slate-500">Última Carga Registrada</div>
+          <div className="text-xs font-semibold text-slate-500">Última Carga Realizada</div>
           <div className="text-2xl font-extrabold text-slate-900 mt-1 flex items-baseline gap-1">
-            <span>{latestWeight || currentPrescribed?.prescribedWeightKg || '--'}</span>
-            <span className="text-xs text-slate-400 font-bold">kg</span>
+            <span>{hasRecordedLogs && latestWeight > 0 ? latestWeight : '--'}</span>
+            {hasRecordedLogs && latestWeight > 0 && <span className="text-xs text-slate-400 font-bold">kg</span>}
           </div>
-          <div className="text-[11px] text-emerald-600 font-semibold mt-1 flex items-center gap-1">
+          <div className={`text-[11px] font-semibold mt-1 flex items-center gap-1 ${hasRecordedLogs ? 'text-emerald-600' : 'text-slate-400'}`}>
             <TrendingUp className="w-3.5 h-3.5" />
-            <span>+{progressionKg >= 0 ? progressionKg : 0} kg de evolução</span>
+            <span>
+              {hasRecordedLogs
+                ? `+${progressionKg >= 0 ? progressionKg : 0} kg de evolução`
+                : 'Aguardando conclusão no Treino do Dia'}
+            </span>
           </div>
         </div>
 
         <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
           <div className="text-xs font-semibold text-slate-500">1RM Estimado Máximo (PR)</div>
           <div className="text-2xl font-extrabold text-blue-600 mt-1 flex items-baseline gap-1">
-            <span>{max1RM || calculated1RM || '--'}</span>
-            <span className="text-xs text-blue-400 font-bold">kg</span>
+            <span>{max1RM > 0 ? max1RM : '--'}</span>
+            {max1RM > 0 && <span className="text-xs text-blue-400 font-bold">kg</span>}
           </div>
           <div className="text-[11px] text-slate-500 font-medium mt-1 flex items-center gap-1">
             <Award className="w-3.5 h-3.5 text-amber-500" />
-            <span>Recorde Pessoal para este exercício</span>
+            <span>{max1RM > 0 ? 'Recorde Pessoal para este exercício' : 'Nenhum treino concluído ainda'}</span>
           </div>
         </div>
 
         <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
-          <div className="text-xs font-semibold text-slate-500">Sessões Registradas</div>
+          <div className="text-xs font-semibold text-slate-500">Sessões Concluídas</div>
           <div className="text-2xl font-extrabold text-slate-900 mt-1">
             {exerciseLogs.length}
           </div>
-          <div className="text-[11px] text-slate-400 font-medium mt-1">
-            Para {selectedExercise}
+          <div className="text-[11px] text-slate-400 font-medium mt-1 truncate">
+            {selectedExercise ? `Para ${selectedExercise}` : 'Sem exercício selecionado'}
           </div>
         </div>
 
         <div className="p-4 rounded-xl bg-gradient-to-br from-blue-900 to-indigo-950 text-white shadow-2xs">
-          <div className="text-xs font-semibold text-blue-200">Prescrição do Treinador</div>
+          <div className="text-xs font-semibold text-blue-200">Prescrição do Treinador (Alvo)</div>
           <div className="text-lg font-bold mt-1 text-white">
-            {currentPrescribed ? `${currentPrescribed.prescribedWeightKg} kg • ${currentPrescribed.prescribedSets}x ${currentPrescribed.prescribedReps}` : 'Em Consolidação'}
+            {currentPrescribed
+              ? (currentPrescribed.prescribedWeightKg > 0
+                  ? `${currentPrescribed.prescribedWeightKg} kg • ${currentPrescribed.prescribedSets}x ${currentPrescribed.prescribedReps}`
+                  : `${currentPrescribed.prescribedSets}x ${currentPrescribed.prescribedReps}`)
+              : 'Sem prescrição ativa'}
           </div>
           <div className="text-[11px] text-blue-300 mt-1 truncate">
             {currentPrescribed?.splitName || 'Divisão Ativa'}
@@ -666,25 +692,32 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
                 Curva de Evolução de Carga (kg)
               </h4>
               <p className="text-xs text-slate-500">
-                Histórico temporal de progressão para <strong className="text-blue-700">{selectedExercise}</strong>
+                Histórico de sessões concluídas para <strong className="text-blue-700">{selectedExercise || 'o exercício selecionado'}</strong>
               </p>
             </div>
             <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-lg">
-              {currentStudent?.name}
+              {currentStudent?.name || 'Nenhum aluno'}
             </span>
           </div>
 
           {exerciseLogs.length === 0 ? (
-            <div className="py-16 text-center text-slate-400 text-xs space-y-2">
+            <div className="py-16 text-center text-slate-400 text-xs space-y-2.5">
               <Dumbbell className="w-8 h-8 mx-auto text-slate-300" />
-              <p>Nenhum registro de carga cadastrado para este exercício ainda.</p>
-              <button
-                type="button"
-                onClick={() => setShowAddLog(true)}
-                className="text-blue-600 font-bold hover:underline"
-              >
-                + Adicionar Primeiro Registro
-              </button>
+              <p className="font-semibold text-slate-600">
+                Nenhum registro de carga ou 1RM concluído para este exercício ainda.
+              </p>
+              <p className="text-[11px] text-slate-400 max-w-md mx-auto">
+                Os valores de carga e 1RM só são contabilizados após o aluno executar e concluir o treino na sub-aba <strong>Treino do Dia</strong>.
+              </p>
+              {onNavigateToTreinoDoDia && (
+                <button
+                  type="button"
+                  onClick={onNavigateToTreinoDoDia}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-bold hover:bg-blue-100 transition-colors cursor-pointer"
+                >
+                  Ir para Treino do Dia
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-4">
@@ -775,10 +808,12 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
           <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-[11px] space-y-1">
             <div className="font-bold flex items-center gap-1">
               <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span>Sincronizado com {selectedExercise}</span>
+              <span>{selectedExercise ? `Sincronizado com ${selectedExercise}` : 'Calculadora de 1RM'}</span>
             </div>
             <p className="text-blue-700 text-[10px]">
-              Carregando a última carga registrada: <strong>{latestRecordedLoad.weight} kg</strong> x <strong>{latestRecordedLoad.reps} reps</strong>
+              {hasRecordedLogs
+                ? <>Último treino concluído: <strong>{latestRecordedLoad.weight} kg</strong> x <strong>{latestRecordedLoad.reps} reps</strong></>
+                : 'Aguardando conclusão de treino no Treino do Dia (digite valores abaixo apenas para simular).'}
             </p>
           </div>
 
@@ -789,7 +824,9 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
               </label>
               <input
                 type="number"
-                value={calcWeight}
+                min={0}
+                value={calcWeight || ''}
+                placeholder="0"
                 onChange={(e) => setCalcWeight(parseFloat(e.target.value) || 0)}
                 className="w-full rounded-lg border border-slate-300 p-2 text-xs font-bold text-slate-800 focus:border-blue-600 focus:outline-hidden"
               />
@@ -801,10 +838,11 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
               </label>
               <input
                 type="number"
-                min={1}
+                min={0}
                 max={20}
-                value={calcReps}
-                onChange={(e) => setCalcReps(parseInt(e.target.value) || 1)}
+                value={calcReps || ''}
+                placeholder="0"
+                onChange={(e) => setCalcReps(parseInt(e.target.value) || 0)}
                 className="w-full rounded-lg border border-slate-300 p-2 text-xs font-bold text-slate-800 focus:border-blue-600 focus:outline-hidden"
               />
             </div>
@@ -815,10 +853,12 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
                 1RM Teórico Estimado
               </span>
               <div className="text-3xl font-extrabold text-white font-mono">
-                {calculated1RM} <span className="text-sm font-normal text-blue-200">kg</span>
+                {calculated1RM > 0 ? calculated1RM : '--'}{calculated1RM > 0 && <span className="text-sm font-normal text-blue-200"> kg</span>}
               </div>
               <p className="text-[10px] text-blue-300">
-                Carga máxima para 1 repetição com técnica perfeita.
+                {calculated1RM > 0
+                  ? 'Carga máxima para 1 repetição com técnica perfeita.'
+                  : 'Disponível após conclusão de treino ou simulação acima.'}
               </p>
             </div>
 
@@ -827,15 +867,15 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
               <div className="font-semibold text-slate-700 text-[11px] mb-1">Zonas de Treino por % de 1RM:</div>
               <div className="flex justify-between text-slate-600 py-0.5">
                 <span>90% (Força Pura 3-5 reps):</span>
-                <strong className="text-slate-900">{Math.round(calculated1RM * 0.9)} kg</strong>
+                <strong className="text-slate-900">{calculated1RM > 0 ? `${Math.round(calculated1RM * 0.9)} kg` : '--'}</strong>
               </div>
               <div className="flex justify-between text-slate-600 py-0.5">
                 <span>80% (Hipertrofia 8-10 reps):</span>
-                <strong className="text-slate-900">{Math.round(calculated1RM * 0.8)} kg</strong>
+                <strong className="text-slate-900">{calculated1RM > 0 ? `${Math.round(calculated1RM * 0.8)} kg` : '--'}</strong>
               </div>
               <div className="flex justify-between text-slate-600 py-0.5">
                 <span>70% (Resistência 12-15 reps):</span>
-                <strong className="text-slate-900">{Math.round(calculated1RM * 0.7)} kg</strong>
+                <strong className="text-slate-900">{calculated1RM > 0 ? `${Math.round(calculated1RM * 0.7)} kg` : '--'}</strong>
               </div>
             </div>
           </div>
@@ -994,8 +1034,8 @@ export const ControleCargaTab: React.FC<ControleCargaTabProps> = ({
           student={currentStudent}
           selectedExerciseName={selectedExercise}
           latestWeightKg={latestWeight}
-          latestReps={typeof exerciseLogs[exerciseLogs.length - 1]?.reps === 'number' ? exerciseLogs[exerciseLogs.length - 1].reps : 8}
-          estimated1RM={max1RM || calculated1RM}
+          latestReps={latestRecordedLoad.reps}
+          estimated1RM={max1RM}
           progressionKg={progressionKg}
           currentConfig={currentWhatsAppConfig}
           onSaveConfig={(newConfig) => {

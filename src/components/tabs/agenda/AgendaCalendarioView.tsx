@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Calendar as CalendarIcon, 
   Clock, 
@@ -11,7 +11,6 @@ import {
   CheckCircle2, 
   AlertCircle, 
   DollarSign, 
-  Trophy, 
   Sparkles, 
   Dumbbell, 
   Share2, 
@@ -22,14 +21,18 @@ import {
   ListFilter,
   Check
 } from 'lucide-react';
-import { CalendarEvent, CalendarEventCategory } from '../../../types';
+import { CalendarEvent, CalendarEventCategory, SystemUser } from '../../../types';
 import { sendWhatsAppMessage } from '../../../utils';
+import { getCompanyStaffUsers } from '../../../services/userService';
+import { getFolhaTeachers } from '../../../services/folhaPontoService';
 
 interface AgendaCalendarioViewProps {
   events: CalendarEvent[];
   onAddEvent: (event: CalendarEvent) => void;
   onUpdateEventStatus: (eventId: string, newStatus: CalendarEvent['status']) => void;
   onDeleteEvent: (eventId: string) => void;
+  isStudentMode?: boolean;
+  currentUser?: SystemUser | null;
 }
 
 const CATEGORY_CONFIG: Record<CalendarEventCategory, {
@@ -59,15 +62,6 @@ const CATEGORY_CONFIG: Record<CalendarEventCategory, {
     dotColor: 'bg-emerald-500',
     icon: DollarSign
   },
-  evento_jogo: {
-    label: 'Eventos de Jogos',
-    color: 'bg-amber-500',
-    badgeBg: 'bg-amber-50',
-    badgeText: 'text-amber-700',
-    borderCol: 'border-amber-200',
-    dotColor: 'bg-amber-500',
-    icon: Trophy
-  },
   evento_diverso: {
     label: 'Eventos Diversos',
     color: 'bg-blue-500',
@@ -90,19 +84,59 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
   events,
   onAddEvent,
   onUpdateEventStatus,
-  onDeleteEvent
+  onDeleteEvent,
+  isStudentMode = false,
+  currentUser
 }) => {
-  // Current calendar state: default to September 2026 (local context date)
-  const [currentYear, setCurrentYear] = useState<number>(2026);
-  const [currentMonth, setCurrentMonth] = useState<number>(8); // 8 is September (0-indexed)
-  const [selectedDayDate, setSelectedDayDate] = useState<string>('2026-09-03'); // 'YYYY-MM-DD'
+  const [teamSyncTick, setTeamSyncTick] = useState(0);
+  useEffect(() => {
+    const refreshTeam = () => setTeamSyncTick(t => t + 1);
+    window.addEventListener('glprofit_system_users_updated', refreshTeam);
+    window.addEventListener('glprofit_folha_updated', refreshTeam);
+    window.addEventListener('storage', refreshTeam);
+    return () => {
+      window.removeEventListener('glprofit_system_users_updated', refreshTeam);
+      window.removeEventListener('glprofit_folha_updated', refreshTeam);
+      window.removeEventListener('storage', refreshTeam);
+    };
+  }, []);
+
+  const activeTeamNames = useMemo(() => {
+    const map = new Map<string, string>();
+    const activeCompanyId = currentUser?.companyId || currentUser?.empresaId;
+    getFolhaTeachers(activeCompanyId)
+      .filter(t => t.active !== false)
+      .forEach(t => {
+        const clean = (t.name || '').trim();
+        if (clean) map.set(clean.toLowerCase(), clean);
+      });
+    getCompanyStaffUsers(currentUser, { includeInactive: false }).forEach(u => {
+      const clean = (u.name || '').trim();
+      if (clean && !map.has(clean.toLowerCase())) {
+        map.set(clean.toLowerCase(), clean);
+      }
+    });
+    return Array.from(map.values());
+  }, [currentUser, teamSyncTick]);
+
+  const todayIso = useMemo(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }, []);
+
+  // Current calendar state: initialized to current local date
+  const [currentYear, setCurrentYear] = useState<number>(() => new Date().getFullYear());
+  const [currentMonth, setCurrentMonth] = useState<number>(() => new Date().getMonth());
+  const [selectedDayDate, setSelectedDayDate] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
   const [viewMode, setViewMode] = useState<'mes' | 'semana' | 'lista'>('mes');
 
   // Filter categories: multiple selection or all
   const [activeCategories, setActiveCategories] = useState<Record<CalendarEventCategory, boolean>>({
     grade_turma: true,
     locacao: true,
-    evento_jogo: true,
     evento_diverso: true
   });
 
@@ -113,7 +147,10 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
   // Form State
   const [formCategory, setFormCategory] = useState<CalendarEventCategory>('locacao');
   const [formTitle, setFormTitle] = useState('');
-  const [formDate, setFormDate] = useState('2026-09-03');
+  const [formDate, setFormDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
   const [formStartTime, setFormStartTime] = useState('18:00');
   const [formEndTime, setFormEndTime] = useState('19:00');
   const [formLocation, setFormLocation] = useState('Campo Society 1 (Grama Sintética)');
@@ -123,32 +160,70 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
   const [formPaymentStatus, setFormPaymentStatus] = useState<'pago' | 'pendente' | 'cortesia' | 'incluso'>('pago');
   const [formCapacity, setFormCapacity] = useState('20');
   const [formDescription, setFormDescription] = useState('');
-  const [formExtraSport, setFormExtraSport] = useState('Beach Tennis');
   const [formExtraType, setFormExtraType] = useState('workshop');
 
-  // Navigate Months
-  const handlePrevMonth = () => {
-    if (currentMonth === 0) {
-      setCurrentMonth(11);
-      setCurrentYear(prev => prev - 1);
-    } else {
-      setCurrentMonth(prev => prev - 1);
-    }
+  const formatIsoDate = (dateObj: Date): string => {
+    return `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`;
   };
 
-  const handleNextMonth = () => {
-    if (currentMonth === 11) {
-      setCurrentMonth(0);
-      setCurrentYear(prev => prev + 1);
-    } else {
-      setCurrentMonth(prev => prev + 1);
+  const handleSelectSpecificDate = (isoDate: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return;
+    const [y, m, d] = isoDate.split('-').map(Number);
+    if (!y || !m || !d) return;
+    setSelectedDayDate(isoDate);
+    setCurrentYear(y);
+    setCurrentMonth(m - 1);
+  };
+
+  const handleMonthSelectChange = (newMonthIndex: number) => {
+    setCurrentMonth(newMonthIndex);
+    const parts = selectedDayDate.split('-').map(Number);
+    const currentDay = parts[2] || 1;
+    const maxDays = new Date(currentYear, newMonthIndex + 1, 0).getDate();
+    const clampedDay = Math.min(currentDay, maxDays);
+    setSelectedDayDate(`${currentYear}-${String(newMonthIndex + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`);
+  };
+
+  const handleYearSelectChange = (newYear: number) => {
+    setCurrentYear(newYear);
+    const parts = selectedDayDate.split('-').map(Number);
+    const currentDay = parts[2] || 1;
+    const maxDays = new Date(newYear, currentMonth + 1, 0).getDate();
+    const clampedDay = Math.min(currentDay, maxDays);
+    setSelectedDayDate(`${newYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`);
+  };
+
+  // Navigate Months or Weeks depending on active viewMode
+  const handlePrevPeriod = () => {
+    if (viewMode === 'semana') {
+      const [y, m, d] = selectedDayDate.split('-').map(Number);
+      const prevWeekDate = new Date(y, m - 1, d - 7);
+      handleSelectSpecificDate(formatIsoDate(prevWeekDate));
+      return;
     }
+    const nextMonth = currentMonth === 0 ? 11 : currentMonth - 1;
+    const nextYear = currentMonth === 0 ? currentYear - 1 : currentYear;
+    setCurrentMonth(nextMonth);
+    setCurrentYear(nextYear);
+    setSelectedDayDate(`${nextYear}-${String(nextMonth + 1).padStart(2, '0')}-01`);
+  };
+
+  const handleNextPeriod = () => {
+    if (viewMode === 'semana') {
+      const [y, m, d] = selectedDayDate.split('-').map(Number);
+      const nextWeekDate = new Date(y, m - 1, d + 7);
+      handleSelectSpecificDate(formatIsoDate(nextWeekDate));
+      return;
+    }
+    const nextMonth = currentMonth === 11 ? 0 : currentMonth + 1;
+    const nextYear = currentMonth === 11 ? currentYear + 1 : currentYear;
+    setCurrentMonth(nextMonth);
+    setCurrentYear(nextYear);
+    setSelectedDayDate(`${nextYear}-${String(nextMonth + 1).padStart(2, '0')}-01`);
   };
 
   const handleGoToday = () => {
-    setCurrentYear(2026);
-    setCurrentMonth(8);
-    setSelectedDayDate('2026-09-03');
+    handleSelectSpecificDate(todayIso);
   };
 
   // Toggle category filter
@@ -164,20 +239,19 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
     setActiveCategories({
       grade_turma: !allActive,
       locacao: !allActive,
-      evento_jogo: !allActive,
       evento_diverso: !allActive
     });
   };
 
-  // Filtered Events
+  // Filtered Events (ignore any legacy 'evento_jogo' events)
   const filteredEvents = useMemo(() => {
-    return events.filter(evt => activeCategories[evt.category]);
+    return events.filter(evt => (evt.category as string) !== 'evento_jogo' && activeCategories[evt.category]);
   }, [events, activeCategories]);
 
   // Metrics for Current Month
   const currentMonthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
   const monthEvents = useMemo(() => {
-    return events.filter(e => e.date.startsWith(currentMonthKey));
+    return events.filter(e => (e.category as string) !== 'evento_jogo' && e.date.startsWith(currentMonthKey));
   }, [events, currentMonthKey]);
 
   const stats = useMemo(() => {
@@ -186,13 +260,12 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
     const locacoes = monthEvents.filter(e => e.category === 'locacao');
     const locacoesCount = locacoes.length;
     const locacoesRevenue = locacoes.reduce((acc, curr) => acc + (curr.price || 0), 0);
-    const jogosCount = monthEvents.filter(e => e.category === 'evento_jogo').length;
     const diversosCount = monthEvents.filter(e => e.category === 'evento_diverso').length;
 
-    return { totalMonth, turmasCount, locacoesCount, locacoesRevenue, jogosCount, diversosCount };
+    return { totalMonth, turmasCount, locacoesCount, locacoesRevenue, diversosCount };
   }, [monthEvents]);
 
-  // Calendar Grid Generation
+  // Calendar Grid Generation (Month)
   const calendarGrid = useMemo(() => {
     const firstDay = new Date(currentYear, currentMonth, 1);
     const lastDay = new Date(currentYear, currentMonth + 1, 0);
@@ -242,6 +315,40 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
     return days;
   }, [currentYear, currentMonth]);
 
+  // Selected Week Grid Generation (7 days: Sunday to Saturday containing selectedDayDate)
+  const weekGrid = useMemo(() => {
+    const parts = selectedDayDate.split('-').map(Number);
+    const y = parts[0] || currentYear;
+    const m = (parts[1] || currentMonth + 1) - 1;
+    const d = parts[2] || 1;
+    const baseDate = new Date(y, m, d);
+    const sunday = new Date(y, m, d - baseDate.getDay());
+
+    return Array.from({ length: 7 }, (_, idx) => {
+      const dayDate = new Date(sunday.getFullYear(), sunday.getMonth(), sunday.getDate() + idx);
+      return {
+        dateStr: formatIsoDate(dayDate),
+        dayNum: dayDate.getDate(),
+        monthShort: MONTH_NAMES[dayDate.getMonth()].slice(0, 3),
+        weekDayName: WEEK_DAYS[idx],
+        isCurrentMonth: dayDate.getMonth() === currentMonth,
+      };
+    });
+  }, [selectedDayDate, currentYear, currentMonth]);
+
+  const weekRangeLabel = useMemo(() => {
+    if (weekGrid.length < 7) return '';
+    const first = weekGrid[0];
+    const last = weekGrid[6];
+    return `${String(first.dayNum).padStart(2, '0')} ${first.monthShort} – ${String(last.dayNum).padStart(2, '0')} ${last.monthShort} ${currentYear}`;
+  }, [weekGrid, currentYear]);
+
+  const availableYears = useMemo(() => {
+    const base = new Date().getFullYear();
+    const years = new Set<number>([base - 2, base - 1, base, base + 1, base + 2, currentYear]);
+    return Array.from(years).sort((a, b) => a - b);
+  }, [currentYear]);
+
   // Events of Selected Day
   const selectedDayEvents = useMemo(() => {
     return filteredEvents.filter(e => e.date === selectedDayDate).sort((a, b) => a.startTime.localeCompare(b.startTime));
@@ -281,9 +388,8 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
       enrolledOrConfirmedCount: 0,
       description: formDescription || undefined,
       status: 'confirmado',
-      tag: formCategory === 'locacao' ? 'Locação Privada' : formCategory === 'evento_jogo' ? formExtraSport : 'Evento',
+      tag: formCategory === 'locacao' ? 'Locação Privada' : 'Evento',
       extraDetails: {
-        sport: formCategory === 'evento_jogo' ? formExtraSport : undefined,
         eventType: formCategory === 'evento_diverso' ? formExtraType : undefined,
         renterName: formCategory === 'locacao' ? formHost : undefined
       }
@@ -302,44 +408,35 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Top 4 KPI Metrics */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+      {/* Top KPI Metrics */}
+      <div className={`grid grid-cols-2 ${isStudentMode ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}>
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs flex flex-col justify-between">
           <div className="flex items-center justify-between text-slate-500 mb-1">
             <span className="text-xs font-medium">Turmas da Grade</span>
             <Dumbbell className="h-4 w-4 text-purple-600" />
           </div>
           <div className="text-xl font-bold text-purple-700">{stats.turmasCount} aulas</div>
-          <span className="text-2xs text-slate-500">Cross, Spinning, Muay Thai & Pilates</span>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-xs font-medium">Locações de Espaços</span>
-            <DollarSign className="h-4 w-4 text-emerald-600" />
+        {!isStudentMode && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+            <div className="flex items-center justify-between text-slate-500 mb-1">
+              <span className="text-xs font-medium">Locações de Espaços</span>
+              <DollarSign className="h-4 w-4 text-emerald-600" />
+            </div>
+            <div className="text-xl font-bold text-emerald-600">{stats.locacoesCount} reservas</div>
+            <span className="text-2xs text-emerald-700 font-medium">
+              R$ {stats.locacoesRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} faturado
+            </span>
           </div>
-          <div className="text-xl font-bold text-emerald-600">{stats.locacoesCount} reservas</div>
-          <span className="text-2xs text-emerald-700 font-medium">
-            R$ {stats.locacoesRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} faturado
-          </span>
-        </div>
+        )}
 
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-xs font-medium">Eventos de Jogos</span>
-            <Trophy className="h-4 w-4 text-amber-500" />
-          </div>
-          <div className="text-xl font-bold text-amber-600">{stats.jogosCount} torneios</div>
-          <span className="text-2xs text-slate-500">Copa Society, Beach Tennis & Cross</span>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs flex flex-col justify-between">
           <div className="flex items-center justify-between text-slate-500 mb-1">
             <span className="text-xs font-medium">Eventos Diversos</span>
             <Sparkles className="h-4 w-4 text-blue-600" />
           </div>
           <div className="text-xl font-bold text-blue-600">{stats.diversosCount} eventos</div>
-          <span className="text-2xs text-slate-500">Workshops, Aulões & Confras</span>
         </div>
       </div>
 
@@ -352,19 +449,21 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
               Calendário Geral de Atividades & Espaços
             </h3>
             <p className="text-xs text-slate-500">
-              Visualize e filtre a programação de turmas, locações de quadras, campeonatos e eventos
+              Visualize e filtre a programação de turmas, locações de quadras e eventos
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => setShowAddModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-xs transition-colors"
-            >
-              <Plus className="h-4 w-4" />
-              Novo Agendamento / Evento
-            </button>
-          </div>
+          {!isStudentMode && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => setShowAddModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-xs transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                Novo Agendamento / Evento
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Category Filters Pills */}
@@ -374,7 +473,7 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
             Filtros:
           </span>
 
-          {(['grade_turma', 'locacao', 'evento_jogo', 'evento_diverso'] as CalendarEventCategory[]).map((cat) => {
+          {(['grade_turma', 'locacao', 'evento_diverso'] as CalendarEventCategory[]).map((cat) => {
             const config = CATEGORY_CONFIG[cat];
             const Icon = config.icon;
             const isActive = activeCategories[cat];
@@ -409,15 +508,17 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
         </div>
       </div>
 
-      {/* Main Calendar View: Month Grid + Day Inspector Sidebar */}
+      {/* Main Calendar View: Month/Week Grid + Day Inspector Sidebar */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Calendar Grid (8 cols on lg) */}
         <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-4">
-          {/* Calendar Header Navigation */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900">
-                {MONTH_NAMES[currentMonth]} {currentYear}
+          {/* Calendar Header Navigation & Quick Date Selector */}
+          <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 pb-3 border-b border-slate-100">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900 mr-1">
+                {viewMode === 'semana'
+                  ? `Semana: ${weekRangeLabel}`
+                  : `${MONTH_NAMES[currentMonth]} ${currentYear}`}
               </h2>
               <button
                 onClick={handleGoToday}
@@ -427,25 +528,71 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Quick Date Picker (jumps to specific day, week and month) */}
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1">
+                <CalendarIcon className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                <label htmlFor="calendar-quick-date" className="text-[11px] font-semibold text-slate-500 hidden sm:inline">
+                  Ir para data:
+                </label>
+                <input
+                  id="calendar-quick-date"
+                  type="date"
+                  value={selectedDayDate}
+                  onChange={(e) => handleSelectSpecificDate(e.target.value)}
+                  className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-hidden cursor-pointer"
+                  title="Selecionar data específica para visualizar a semana ou mês"
+                />
+              </div>
+
+              {/* Quick Month & Year Selectors */}
+              <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+                <select
+                  aria-label="Selecionar mês"
+                  value={currentMonth}
+                  onChange={(e) => handleMonthSelectChange(Number(e.target.value))}
+                  className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-hidden cursor-pointer pr-1"
+                >
+                  {MONTH_NAMES.map((mName, idx) => (
+                    <option key={mName} value={idx}>
+                      {mName}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-slate-300">/</span>
+                <select
+                  aria-label="Selecionar ano"
+                  value={currentYear}
+                  onChange={(e) => handleYearSelectChange(Number(e.target.value))}
+                  className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-hidden cursor-pointer pl-1"
+                >
+                  {availableYears.map((yr) => (
+                    <option key={yr} value={yr}>
+                      {yr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Prev / Next Period */}
               <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
                 <button
-                  onClick={handlePrevMonth}
+                  onClick={handlePrevPeriod}
                   className="p-1.5 rounded text-slate-600 hover:bg-white hover:text-slate-900 transition-colors"
-                  title="Mês anterior"
+                  title={viewMode === 'semana' ? 'Semana anterior' : 'Mês anterior'}
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
                 <button
-                  onClick={handleNextMonth}
+                  onClick={handleNextPeriod}
                   className="p-1.5 rounded text-slate-600 hover:bg-white hover:text-slate-900 transition-colors"
-                  title="Próximo mês"
+                  title={viewMode === 'semana' ? 'Próxima semana' : 'Próximo mês'}
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
 
-              {/* View Switcher */}
+              {/* View Switcher: Mês | Semana | Lista */}
               <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium">
                 <button
                   onClick={() => setViewMode('mes')}
@@ -454,6 +601,14 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                   }`}
                 >
                   Mês
+                </button>
+                <button
+                  onClick={() => setViewMode('semana')}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    viewMode === 'semana' ? 'bg-white text-blue-600 font-bold shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Semana
                 </button>
                 <button
                   onClick={() => setViewMode('lista')}
@@ -481,7 +636,7 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                 {calendarGrid.map((day, idx) => {
                   const dayEvents = filteredEvents.filter(e => e.date === day.dateStr);
                   const isSelected = selectedDayDate === day.dateStr;
-                  const isToday = day.dateStr === '2026-09-03';
+                  const isToday = day.dateStr === todayIso;
 
                   return (
                     <div
@@ -521,7 +676,7 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                       {/* Mini Events List inside cell */}
                       <div className="space-y-1 mt-1 overflow-hidden">
                         {dayEvents.slice(0, 2).map((evt) => {
-                          const config = CATEGORY_CONFIG[evt.category];
+                          const config = CATEGORY_CONFIG[evt.category] || CATEGORY_CONFIG.evento_diverso;
                           return (
                             <div
                               key={evt.id}
@@ -551,6 +706,90 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                 })}
               </div>
             </div>
+          ) : viewMode === 'semana' ? (
+            /* Semana view (7 days of selected week) */
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-7 gap-2">
+                {weekGrid.map((day) => {
+                  const dayEvents = filteredEvents
+                    .filter((e) => e.date === day.dateStr)
+                    .sort((a, b) => a.startTime.localeCompare(b.startTime));
+                  const isSelected = selectedDayDate === day.dateStr;
+                  const isToday = day.dateStr === todayIso;
+
+                  return (
+                    <div
+                      key={day.dateStr}
+                      onClick={() => handleSelectSpecificDate(day.dateStr)}
+                      className={`min-h-[180px] sm:min-h-[260px] rounded-xl border p-2.5 flex flex-col justify-between cursor-pointer transition-all ${
+                        isSelected
+                          ? 'border-blue-500 bg-blue-50/30 ring-2 ring-blue-500/20 shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
+                          <div>
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                              {day.weekDayName}
+                            </span>
+                            <span
+                              className={`text-sm font-bold inline-flex items-center gap-1 ${
+                                isToday
+                                  ? 'text-blue-600'
+                                  : isSelected
+                                  ? 'text-blue-700'
+                                  : 'text-slate-800'
+                              }`}
+                            >
+                              {String(day.dayNum).padStart(2, '0')} {day.monthShort}
+                            </span>
+                          </div>
+                          {dayEvents.length > 0 && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700">
+                              {dayEvents.length}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {dayEvents.length === 0 ? (
+                            <p className="text-[11px] text-slate-300 text-center py-6">
+                              Sem eventos
+                            </p>
+                          ) : (
+                            dayEvents.map((evt) => {
+                              const config = CATEGORY_CONFIG[evt.category] || CATEGORY_CONFIG.evento_diverso;
+                              return (
+                                <div
+                                  key={evt.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectSpecificDate(evt.date);
+                                    setSelectedEventForDetails(evt);
+                                  }}
+                                  className={`rounded-lg p-1.5 text-[11px] border ${config.badgeBg} ${config.badgeText} ${config.borderCol} space-y-0.5 hover:brightness-95`}
+                                  title={`${evt.startTime} - ${evt.title}`}
+                                >
+                                  <div className="flex items-center gap-1 font-bold">
+                                    <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${config.color}`} />
+                                    <span>{evt.startTime}</span>
+                                  </div>
+                                  <div className="font-semibold truncate">{evt.title}</div>
+                                  {evt.location && (
+                                    <div className="text-[10px] opacity-75 truncate">{evt.location}</div>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           ) : (
             /* Lista view */
             <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
@@ -563,7 +802,7 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                   .filter(e => activeCategories[e.category])
                   .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime))
                   .map((evt) => {
-                    const config = CATEGORY_CONFIG[evt.category];
+                    const config = CATEGORY_CONFIG[evt.category] || CATEGORY_CONFIG.evento_diverso;
                     const Icon = config.icon;
                     return (
                       <div
@@ -631,10 +870,6 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                 Locações
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-amber-500" />
-                Jogos & Torneios
-              </span>
-              <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-blue-500" />
                 Eventos Diversos
               </span>
@@ -655,16 +890,18 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                 </h3>
               </div>
 
-              <button
-                onClick={() => {
-                  setFormDate(selectedDayDate);
-                  setShowAddModal(true);
-                }}
-                className="p-1.5 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
-                title="Adicionar evento nesta data"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
+              {!isStudentMode && (
+                <button
+                  onClick={() => {
+                    setFormDate(selectedDayDate);
+                    setShowAddModal(true);
+                  }}
+                  className="p-1.5 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
+                  title="Adicionar evento nesta data"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              )}
             </div>
 
             {/* List of events for selected day */}
@@ -673,19 +910,21 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                 <div className="text-center py-8 text-slate-400 space-y-2">
                   <CalendarIcon className="h-8 w-8 mx-auto text-slate-300 stroke-1" />
                   <p className="text-xs">Nenhuma atividade agendada para este dia.</p>
-                  <button
-                    onClick={() => {
-                      setFormDate(selectedDayDate);
-                      setShowAddModal(true);
-                    }}
-                    className="text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Agendar atividade
-                  </button>
+                  {!isStudentMode && (
+                    <button
+                      onClick={() => {
+                        setFormDate(selectedDayDate);
+                        setShowAddModal(true);
+                      }}
+                      className="text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Agendar atividade
+                    </button>
+                  )}
                 </div>
               ) : (
                 selectedDayEvents.map((evt) => {
-                  const config = CATEGORY_CONFIG[evt.category];
+                  const config = CATEGORY_CONFIG[evt.category] || CATEGORY_CONFIG.evento_diverso;
                   const Icon = config.icon;
 
                   return (
@@ -761,12 +1000,12 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
             {/* Header */}
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className={`p-2 rounded-lg ${CATEGORY_CONFIG[selectedEventForDetails.category].badgeBg} ${CATEGORY_CONFIG[selectedEventForDetails.category].badgeText}`}>
-                  {React.createElement(CATEGORY_CONFIG[selectedEventForDetails.category].icon, { className: 'h-5 w-5' })}
+                <div className={`p-2 rounded-lg ${(CATEGORY_CONFIG[selectedEventForDetails.category] || CATEGORY_CONFIG.evento_diverso).badgeBg} ${(CATEGORY_CONFIG[selectedEventForDetails.category] || CATEGORY_CONFIG.evento_diverso).badgeText}`}>
+                  {React.createElement((CATEGORY_CONFIG[selectedEventForDetails.category] || CATEGORY_CONFIG.evento_diverso).icon, { className: 'h-5 w-5' })}
                 </div>
                 <div>
-                  <span className={`text-2xs font-bold uppercase px-2 py-0.5 rounded-full ${CATEGORY_CONFIG[selectedEventForDetails.category].badgeBg} ${CATEGORY_CONFIG[selectedEventForDetails.category].badgeText}`}>
-                    {CATEGORY_CONFIG[selectedEventForDetails.category].label}
+                  <span className={`text-2xs font-bold uppercase px-2 py-0.5 rounded-full ${(CATEGORY_CONFIG[selectedEventForDetails.category] || CATEGORY_CONFIG.evento_diverso).badgeBg} ${(CATEGORY_CONFIG[selectedEventForDetails.category] || CATEGORY_CONFIG.evento_diverso).badgeText}`}>
+                    {(CATEGORY_CONFIG[selectedEventForDetails.category] || CATEGORY_CONFIG.evento_diverso).label}
                   </span>
                   <h3 className="text-base font-bold text-slate-900 mt-1">
                     {selectedEventForDetails.title}
@@ -837,17 +1076,8 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
               <div className="rounded-lg bg-blue-50/50 p-3 text-xs border border-blue-100 text-slate-700 space-y-1">
                 <span className="text-2xs font-bold text-blue-700 uppercase">Detalhes Adicionais:</span>
                 <div className="grid grid-cols-2 gap-2 text-2xs mt-1">
-                  {selectedEventForDetails.extraDetails.sport && (
-                    <div>Esporte: <strong>{selectedEventForDetails.extraDetails.sport}</strong></div>
-                  )}
-                  {selectedEventForDetails.extraDetails.teamsCount && (
-                    <div>Equipes/Duplas: <strong>{selectedEventForDetails.extraDetails.teamsCount}</strong></div>
-                  )}
                   {selectedEventForDetails.extraDetails.speaker && (
                     <div>Palestrante: <strong>{selectedEventForDetails.extraDetails.speaker}</strong></div>
-                  )}
-                  {selectedEventForDetails.extraDetails.prizes && (
-                    <div className="col-span-2">Premiação: <strong>{selectedEventForDetails.extraDetails.prizes}</strong></div>
                   )}
                 </div>
               </div>
@@ -856,12 +1086,12 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
             {/* Actions */}
             <div className="flex items-center justify-between pt-3 border-t border-slate-100">
               <div className="flex items-center gap-2">
-                {selectedEventForDetails.contactPhone && (
+                {!isStudentMode && selectedEventForDetails.contactPhone && (
                   <button
                     onClick={() => {
                       sendWhatsAppMessage(
                         selectedEventForDetails.contactPhone!,
-                        `Olá ${selectedEventForDetails.instructorOrHost || ''}! Mensagem da VB SPORT referente ao agendamento: "${selectedEventForDetails.title}" no dia ${selectedEventForDetails.date.split('-').reverse().join('/')}.`
+                        `Olá ${selectedEventForDetails.instructorOrHost || ''}! Mensagem referente ao agendamento: "${selectedEventForDetails.title}" no dia ${selectedEventForDetails.date.split('-').reverse().join('/')}.`
                       );
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold transition-colors"
@@ -871,15 +1101,17 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                   </button>
                 )}
 
-                <button
-                  onClick={() => {
-                    onDeleteEvent(selectedEventForDetails.id);
-                    setSelectedEventForDetails(null);
-                  }}
-                  className="px-3 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 text-xs font-semibold transition-colors"
-                >
-                  Excluir
-                </button>
+                {!isStudentMode && (
+                  <button
+                    onClick={() => {
+                      onDeleteEvent(selectedEventForDetails.id);
+                      setSelectedEventForDetails(null);
+                    }}
+                    className="px-3 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 text-xs font-semibold transition-colors"
+                  >
+                    Excluir
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -889,16 +1121,18 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                 >
                   Fechar
                 </button>
-                <button
-                  onClick={() => {
-                    onUpdateEventStatus(selectedEventForDetails.id, 'finalizado');
-                    setSelectedEventForDetails(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-xs font-semibold transition-colors"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  Confirmar Realização
-                </button>
+                {!isStudentMode && (
+                  <button
+                    onClick={() => {
+                      onUpdateEventStatus(selectedEventForDetails.id, 'finalizado');
+                      setSelectedEventForDetails(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-xs font-semibold transition-colors"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    Confirmar Realização
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -906,7 +1140,7 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
       )}
 
       {/* Modal: Novo Agendamento / Evento */}
-      {showAddModal && (
+      {!isStudentMode && showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
           <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -928,11 +1162,10 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Tipo de Agendamento (Categoria)
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {[
                     { id: 'grade_turma' as CalendarEventCategory, label: 'Turma Regular', icon: Dumbbell, color: 'text-purple-600' },
                     { id: 'locacao' as CalendarEventCategory, label: 'Locação', icon: DollarSign, color: 'text-emerald-600' },
-                    { id: 'evento_jogo' as CalendarEventCategory, label: 'Evento de Jogo', icon: Trophy, color: 'text-amber-600' },
                     { id: 'evento_diverso' as CalendarEventCategory, label: 'Evento Diverso', icon: Sparkles, color: 'text-blue-600' }
                   ].map(cat => {
                     const Icon = cat.icon;
@@ -971,8 +1204,6 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                       ? 'Ex: Spinning Extreme Ride'
                       : formCategory === 'locacao'
                       ? 'Ex: Locação Campo Society - Pelada da Firma'
-                      : formCategory === 'evento_jogo'
-                      ? 'Ex: 2º Torneio VB Open de Beach Tennis'
                       : 'Ex: Workshop de Nutrição Esportiva'
                   }
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-blue-500 focus:outline-hidden"
@@ -1052,17 +1283,25 @@ export const AgendaCalendarioView: React.FC<AgendaCalendarioViewProps> = ({
                       ? 'Professor / Instrutor'
                       : formCategory === 'locacao'
                       ? 'Nome do Locatário / Responsável'
-                      : formCategory === 'evento_jogo'
-                      ? 'Organizador / Coordenador'
                       : 'Palestrante / Facilitador'}
                   </label>
                   <input
                     type="text"
+                    list="agenda-cal-team-list"
                     value={formHost}
                     onChange={(e) => setFormHost(e.target.value)}
-                    placeholder="Ex: Carlos Roberto..."
+                    placeholder={
+                      activeTeamNames.length > 0
+                        ? `Selecione ou digite (ex: ${activeTeamNames[0]})`
+                        : 'Nome do responsável ou profissional...'
+                    }
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-blue-500 focus:outline-hidden"
                   />
+                  <datalist id="agenda-cal-team-list">
+                    {activeTeamNames.map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
                 </div>
 
                 <div>

@@ -144,10 +144,10 @@ export const TreinoPdfReportModal: React.FC<TreinoPdfReportModalProps> = ({
                   </span>
                 </div>
                 <div className="text-xs font-semibold text-slate-600 mt-1">
-                  VILLE BLANCHE SPORT • CENTRO DE TREINAMENTO INTEGRADO
+                  GL PRO FIT • CENTRO DE TREINAMENTO INTEGRADO
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  Responsável Técnico: <strong>Prof. Gianluca Marinho (CREF 112001-G/SP)</strong>
+                  Responsável Técnico: <strong>{activeWorkout?.instructor || 'Equipe Técnica da Unidade'}</strong>
                 </div>
               </div>
 
@@ -192,7 +192,7 @@ export const TreinoPdfReportModal: React.FC<TreinoPdfReportModalProps> = ({
 
                 <div>
                   <span className="text-slate-500 block text-[11px]">Plano Contratado:</span>
-                  <strong className="text-slate-900 font-bold">{student.planName || 'Anual Black VIP'}</strong>
+                  <strong className="text-slate-900 font-bold">{student.planName || 'Sem Plano Definido'}</strong>
                 </div>
 
                 <div>
@@ -279,7 +279,9 @@ export const TreinoPdfReportModal: React.FC<TreinoPdfReportModalProps> = ({
                 <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900 space-y-1">
                   <strong>Parecer de Sobrecarga Progressiva:</strong>
                   <p className="text-[11px] text-blue-800">
-                    O aluno demonstra adaptação neuromuscular satisfatória. Manter a evolução controlada com foco em amplitude completa e cadência prescrita antes de incrementos superiores a 5% da carga.
+                    {exerciseLogs.length > 0
+                      ? 'Acompanhamento baseado exclusivamente nas sessões concluídas no Treino do Dia. Manter progressão controlada com amplitude completa e cadência prescrita.'
+                      : 'Nenhum treino concluído na sub-aba Treino do Dia foi registrado para este exercício até o momento.'}
                   </p>
                 </div>
               </div>
@@ -485,8 +487,8 @@ export const TreinoPdfReportModal: React.FC<TreinoPdfReportModalProps> = ({
             <div className="pt-8 border-t border-slate-300 mt-6 grid grid-cols-2 gap-8 text-center text-xs">
               <div>
                 <div className="h-10 border-b border-slate-400 mb-1"></div>
-                <strong className="text-slate-900 block">Prof. Gianluca Marinho</strong>
-                <span className="text-slate-500 text-[11px]">CREF 112001-G/SP • Responsável Técnico</span>
+                <strong className="text-slate-900 block">{activeWorkout?.instructor || 'Professor / Responsável Técnico'}</strong>
+                <span className="text-slate-500 text-[11px]">Responsável Técnico</span>
               </div>
 
               <div>

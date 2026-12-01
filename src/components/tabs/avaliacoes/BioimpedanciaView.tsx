@@ -16,6 +16,10 @@ import {
   HelpCircle
 } from 'lucide-react';
 import { Student } from '../../../types';
+import {
+  saveAssessmentSubRecord,
+  subscribeAssessmentSubRecord
+} from '../../../services/assessmentService';
 
 interface BioimpedanciaViewProps {
   student: Student;
@@ -33,7 +37,7 @@ export const BioimpedanciaView: React.FC<BioimpedanciaViewProps> = ({
   const STORAGE_KEY = `glprofit_bio_${student?.id || 'default'}`;
 
   const [evaluationDate, setEvaluationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [evaluator, setEvaluator] = useState('Prof. Gianluca Marinho (CREF 112001-G/SP)');
+  const [evaluator, setEvaluator] = useState('Avaliador Responsável');
   const [deviceModel, setDeviceModel] = useState('InBody 270 (Tetrapolar Octapolar)');
 
   // Campos Básicos
@@ -80,44 +84,52 @@ export const BioimpedanciaView: React.FC<BioimpedanciaViewProps> = ({
 
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Carrega dados salvos
+  // Carrega dados salvos e sincroniza com Firestore
   useEffect(() => {
+    const applyParsed = (parsed: any) => {
+      if (!parsed) return;
+      if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
+      if (parsed.evaluator) setEvaluator(parsed.evaluator);
+      if (parsed.deviceModel) setDeviceModel(parsed.deviceModel);
+      if (initialWeightKg !== undefined && initialWeightKg > 0) {
+        setWeightKg(initialWeightKg);
+      } else if (parsed.weightKg) {
+        setWeightKg(parsed.weightKg);
+      }
+      if (initialHeightCm !== undefined && initialHeightCm > 0) {
+        setHeightCm(initialHeightCm);
+      } else if (parsed.heightCm) {
+        setHeightCm(parsed.heightCm);
+      }
+      if (parsed.age) setAge(parsed.age);
+      if (parsed.gender) setGender(parsed.gender);
+      if (parsed.bodyFatPercent) setBodyFatPercent(parsed.bodyFatPercent);
+      if (parsed.skeletalMuscleKg) setSkeletalMuscleKg(parsed.skeletalMuscleKg);
+      if (parsed.fatMassKg) setFatMassKg(parsed.fatMassKg);
+      if (parsed.leanMassKg) setLeanMassKg(parsed.leanMassKg);
+      if (parsed.totalBodyWaterLiters) setTotalBodyWaterLiters(parsed.totalBodyWaterLiters);
+      if (parsed.visceralFatLevel) setVisceralFatLevel(parsed.visceralFatLevel);
+      if (parsed.basalMetabolicRateKcal) setBasalMetabolicRateKcal(parsed.basalMetabolicRateKcal);
+      if (parsed.metabolicAge) setMetabolicAge(parsed.metabolicAge);
+      if (parsed.boneMassKg) setBoneMassKg(parsed.boneMassKg);
+      if (parsed.phaseAngleDeg) setPhaseAngleDeg(parsed.phaseAngleDeg);
+      if (parsed.ecwRatio) setEcwRatio(parsed.ecwRatio);
+      if (parsed.clinicalNotes) setClinicalNotes(parsed.clinicalNotes);
+    };
+
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.evaluationDate) setEvaluationDate(parsed.evaluationDate);
-        if (parsed.evaluator) setEvaluator(parsed.evaluator);
-        if (parsed.deviceModel) setDeviceModel(parsed.deviceModel);
-        if (initialWeightKg !== undefined && initialWeightKg > 0) {
-          setWeightKg(initialWeightKg);
-        } else if (parsed.weightKg) {
-          setWeightKg(parsed.weightKg);
-        }
-        if (initialHeightCm !== undefined && initialHeightCm > 0) {
-          setHeightCm(initialHeightCm);
-        } else if (parsed.heightCm) {
-          setHeightCm(parsed.heightCm);
-        }
-        if (parsed.age) setAge(parsed.age);
-        if (parsed.gender) setGender(parsed.gender);
-        if (parsed.bodyFatPercent) setBodyFatPercent(parsed.bodyFatPercent);
-        if (parsed.skeletalMuscleKg) setSkeletalMuscleKg(parsed.skeletalMuscleKg);
-        if (parsed.fatMassKg) setFatMassKg(parsed.fatMassKg);
-        if (parsed.leanMassKg) setLeanMassKg(parsed.leanMassKg);
-        if (parsed.totalBodyWaterLiters) setTotalBodyWaterLiters(parsed.totalBodyWaterLiters);
-        if (parsed.visceralFatLevel) setVisceralFatLevel(parsed.visceralFatLevel);
-        if (parsed.basalMetabolicRateKcal) setBasalMetabolicRateKcal(parsed.basalMetabolicRateKcal);
-        if (parsed.metabolicAge) setMetabolicAge(parsed.metabolicAge);
-        if (parsed.boneMassKg) setBoneMassKg(parsed.boneMassKg);
-        if (parsed.phaseAngleDeg) setPhaseAngleDeg(parsed.phaseAngleDeg);
-        if (parsed.ecwRatio) setEcwRatio(parsed.ecwRatio);
-        if (parsed.clinicalNotes) setClinicalNotes(parsed.clinicalNotes);
-      }
+      if (saved) applyParsed(JSON.parse(saved));
     } catch {
       // Ignora erro
     }
-  }, [STORAGE_KEY]);
+
+    const unsub = subscribeAssessmentSubRecord('bioimpedancia', student?.id || '', applyParsed, {
+      companyId: student?.companyId || student?.empresaId,
+      localStorageKey: STORAGE_KEY
+    });
+    return () => unsub();
+  }, [STORAGE_KEY, student?.id, student?.companyId, student?.empresaId]);
 
   // Cálculos automáticos de IMC e indicadores
   const metrics = useMemo(() => {
@@ -180,7 +192,9 @@ export const BioimpedanciaView: React.FC<BioimpedanciaViewProps> = ({
       savedAt: new Date().toISOString()
     };
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    void saveAssessmentSubRecord('bioimpedancia', student, payload, {
+      localStorageKey: STORAGE_KEY
+    });
     if (onSave) onSave(payload);
 
     setSavedSuccess(true);

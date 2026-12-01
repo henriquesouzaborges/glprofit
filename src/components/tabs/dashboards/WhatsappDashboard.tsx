@@ -5,10 +5,11 @@ import { Lead, Student } from '../../../types';
 interface WhatsappDashboardProps {
   leads?: Lead[];
   students?: Student[];
+  automationsCount?: number;
   onNavigateToTab?: (tab: string) => void;
 }
 
-export const WhatsappDashboard: React.FC<WhatsappDashboardProps> = ({ leads = [], students = [], onNavigateToTab }) => {
+export const WhatsappDashboard: React.FC<WhatsappDashboardProps> = ({ leads = [], students = [], automationsCount = 0, onNavigateToTab }) => {
   const totalContacts = leads.length + students.length;
 
   return (
@@ -19,7 +20,7 @@ export const WhatsappDashboard: React.FC<WhatsappDashboardProps> = ({ leads = []
             <span className="p-1.5 rounded-lg bg-emerald-50 text-emerald-600">
               <MessageCircle className="h-5 w-5" />
             </span>
-            <h2 className="text-base font-bold text-slate-900">Dashboard de WhatsApp & Automações VB SPORT</h2>
+            <h2 className="text-base font-bold text-slate-900">Dashboard de WhatsApp & Automações</h2>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">Métricas de disparos automáticos baseadas na base real de contatos</p>
         </div>
@@ -47,7 +48,9 @@ export const WhatsappDashboard: React.FC<WhatsappDashboardProps> = ({ leads = []
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="text-xs text-slate-500 font-medium">Automações Ativas</div>
-          <div className="mt-2 text-2xl font-black text-slate-900">5 regras</div>
+          <div className="mt-2 text-2xl font-black text-slate-900">
+            {automationsCount} {automationsCount === 1 ? 'regra' : 'regras'}
+          </div>
         </div>
       </div>
     </div>

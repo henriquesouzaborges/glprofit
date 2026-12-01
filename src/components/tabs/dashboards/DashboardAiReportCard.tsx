@@ -29,6 +29,7 @@ import {
   SUBTAB_TITLES, 
   loadGoalsConfig, 
   saveGoalsConfig, 
+  subscribeGoalsConfig,
   extractSubTabLiveMetrics, 
   fetchDashboardAiReport 
 } from './aiDashboardService';
@@ -55,6 +56,7 @@ export const DashboardAiReportCard: React.FC<DashboardAiReportCardProps> = ({
   const [goalsConfig, setGoalsConfig] = useState<SubTabGoalsConfig>(() => loadGoalsConfig(subTab));
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [report, setReport] = useState<DashboardAiReport | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -63,7 +65,7 @@ export const DashboardAiReportCard: React.FC<DashboardAiReportCardProps> = ({
   const [tempFocus, setTempFocus] = useState(goalsConfig.focusMode);
   const [tempGoals, setTempGoals] = useState(goalsConfig.goals);
 
-  // Sync configuration when subTab changes
+  // Sync configuration when subTab changes (localStorage + Firestore)
   useEffect(() => {
     const loaded = loadGoalsConfig(subTab);
     setGoalsConfig(loaded);
@@ -71,6 +73,14 @@ export const DashboardAiReportCard: React.FC<DashboardAiReportCardProps> = ({
     setTempFocus(loaded.focusMode);
     setTempGoals(loaded.goals);
     setIsConfigOpen(false);
+
+    const unsub = subscribeGoalsConfig(subTab, (cloudCfg) => {
+      setGoalsConfig(cloudCfg);
+      setTempNotes(cloudCfg.customNotes);
+      setTempFocus(cloudCfg.focusMode);
+      setTempGoals(cloudCfg.goals);
+    });
+    return () => unsub();
   }, [subTab]);
 
   // Extract live metrics for this subTab
@@ -87,12 +97,16 @@ export const DashboardAiReportCard: React.FC<DashboardAiReportCardProps> = ({
   // Load / Generate AI Report
   const handleGenerateReport = useCallback(async (customConfig?: SubTabGoalsConfig) => {
     setIsLoading(true);
+    setErrorMessage(null);
     const activeConfig = customConfig || goalsConfig;
     try {
       const generated = await fetchDashboardAiReport(subTab, liveMetrics, activeConfig);
       setReport(generated);
-    } catch (err) {
-      console.error('Falha ao gerar relatório:', err);
+    } catch (err: any) {
+      setReport(null);
+      setErrorMessage(
+        err?.message || 'Não foi possível gerar o relatório com IA no momento.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -138,6 +152,11 @@ export const DashboardAiReportCard: React.FC<DashboardAiReportCardProps> = ({
   const handleCopyReport = () => {
     if (!report) return;
 
+    const goalsComparison = Array.isArray(report.goalsComparison) ? report.goalsComparison : [];
+    const keyStrengths = Array.isArray(report.keyStrengths) ? report.keyStrengths : [];
+    const criticalRisks = Array.isArray(report.criticalRisks) ? report.criticalRisks : [];
+    const actionableSuggestions = Array.isArray(report.actionableSuggestions) ? report.actionableSuggestions : [];
+
     const text = `📊 RELATÓRIO & SUGESTÕES DE IA - ${report.subTabTitle.toUpperCase()}
 Data da Análise: ${report.generatedAt} | Modelo: ${report.model}
 Saúde Operacional: ${report.healthScore}/100 (${report.statusSummary})
@@ -146,21 +165,21 @@ Saúde Operacional: ${report.healthScore}/100 (${report.statusSummary})
 ${report.executiveSummary}
 
 🎯 COMPARATIVO DE METAS:
-${report.goalsComparison.map(g => `• ${g.goalName}: Atual ${g.currentValue} | Meta ${g.targetValue} (${g.status.toUpperCase()}) - ${g.comment}`).join('\n')}
+${goalsComparison.map(g => `• ${g.goalName}: Atual ${g.currentValue} | Meta ${g.targetValue} (${String(g.status || '').toUpperCase()}) - ${g.comment}`).join('\n')}
 
 ⭐ PONTOS FORTES:
-${report.keyStrengths.map(s => `✓ ${s}`).join('\n')}
+${keyStrengths.map(s => `✓ ${s}`).join('\n')}
 
 ⚠️ PONTOS DE ATENÇÃO & RISCOS:
-${report.criticalRisks.map(r => `! ${r}`).join('\n')}
+${criticalRisks.map(r => `! ${r}`).join('\n')}
 
 💡 SUGESTÕES PRÁTICAS PARA TOMADA DE DECISÃO:
-${report.actionableSuggestions.map((a, i) => `${i + 1}. [${a.priority.toUpperCase()}] ${a.title} (${a.timeframe})\n   Impacto: ${a.expectedImpact}\n   Ação: ${a.description}`).join('\n\n')}
+${actionableSuggestions.map((a, i) => `${i + 1}. [${String(a.priority || '').toUpperCase()}] ${a.title} (${a.timeframe})\n   Impacto: ${a.expectedImpact}\n   Ação: ${a.description}`).join('\n\n')}
 
 🔮 SIMULAÇÃO DE CENÁRIOS:
-Cenário: ${report.decisionSimulation.scenario}
-• Se agir: ${report.decisionSimulation.ifActionTaken}
-• Se inerte: ${report.decisionSimulation.ifNoAction}
+Cenário: ${report.decisionSimulation?.scenario || ''}
+• Se agir: ${report.decisionSimulation?.ifActionTaken || ''}
+• Se inerte: ${report.decisionSimulation?.ifNoAction || ''}
 `;
 
     navigator.clipboard.writeText(text);
@@ -171,11 +190,12 @@ Cenário: ${report.decisionSimulation.scenario}
   // Share to WhatsApp
   const handleShareWhatsApp = () => {
     if (!report) return;
+    const actionableSuggestions = Array.isArray(report.actionableSuggestions) ? report.actionableSuggestions : [];
     const brief = `*RELATÓRIO E SUGESTÕES DA IA - ${report.subTabTitle.toUpperCase()}*\n` +
       `*Diagnóstico:* ${report.statusSummary} (Score: ${report.healthScore}/100)\n\n` +
-      `*Resumo:* ${report.executiveSummary.slice(0, 280)}...\n\n` +
+      `*Resumo:* ${(report.executiveSummary || '').slice(0, 280)}...\n\n` +
       `*Principais Ações Recomendadas:*\n` +
-      report.actionableSuggestions.slice(0, 2).map(a => `• *${a.title}*: ${a.expectedImpact}`).join('\n') +
+      actionableSuggestions.slice(0, 2).map(a => `• *${a.title}*: ${a.expectedImpact}`).join('\n') +
       `\n\n_Gerado ao vivo pelo GL PRO FIT Suite com ${report.model}_`;
 
     const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(brief)}`;
@@ -419,6 +439,30 @@ Cenário: ${report.decisionSimulation.scenario}
           </div>
         )}
 
+        {errorMessage && !isLoading && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <h4 className="text-xs sm:text-sm font-bold text-amber-950">
+                  Análise de IA indisponível no momento
+                </h4>
+                <p className="text-xs text-amber-800 mt-0.5 leading-relaxed">
+                  {errorMessage}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleGenerateReport()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shrink-0 self-start sm:self-auto"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Tentar novamente</span>
+            </button>
+          </div>
+        )}
+
         {report && (
           <>
             {/* Executive Summary & Diagnostic Highlight */}
@@ -521,7 +565,7 @@ Cenário: ${report.decisionSimulation.scenario}
                   Pontos Fortes & Vantagens Competitivas
                 </div>
                 <ul className="space-y-2">
-                  {report.keyStrengths.map((str, idx) => (
+                  {(Array.isArray(report.keyStrengths) ? report.keyStrengths : []).map((str, idx) => (
                     <li key={idx} className="flex items-start gap-2 text-xs text-slate-700 leading-snug">
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 mt-1.5 shrink-0" />
                       <span>{str}</span>
@@ -537,7 +581,7 @@ Cenário: ${report.decisionSimulation.scenario}
                   Riscos Imediatos & Pontos de Atenção
                 </div>
                 <ul className="space-y-2">
-                  {report.criticalRisks.map((risk, idx) => (
+                  {(Array.isArray(report.criticalRisks) ? report.criticalRisks : []).map((risk, idx) => (
                     <li key={idx} className="flex items-start gap-2 text-xs text-slate-700 leading-snug">
                       <span className="h-1.5 w-1.5 rounded-full bg-amber-500 mt-1.5 shrink-0" />
                       <span>{risk}</span>

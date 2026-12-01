@@ -15,6 +15,19 @@ const CRM_STORAGE_KEY = 'vbsport_leads';
 
 const WHATSAPP_UPDATED_EVENT = 'gl_pro_fit_whatsapp_updated';
 
+function resolveCurrentTenantId(): string {
+  try {
+    const raw = localStorage.getItem('vbsport_active_user');
+    if (raw) {
+      const user = JSON.parse(raw);
+      return String(user?.companyId || user?.empresaId || 'matriz-gl-pro-fit').trim();
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'matriz-gl-pro-fit';
+}
+
 class WhatsAppService {
   /**
    * Obtém todas as conversas do WhatsApp Multi-Atendimento
@@ -75,14 +88,17 @@ class WhatsAppService {
     const now = new Date();
     const timeFormatted = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
-    const newMessage: WhatsappMessage = {
+    const tenantCompanyId = resolveCurrentTenantId();
+    const newMessage: WhatsappMessage & { companyId?: string; empresaId?: string } = {
       id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       chatId,
       sender,
       senderName: senderName || (sender === 'atendente' ? 'Atendente' : 'Cliente'),
       text,
       timestamp: timeFormatted,
-      status: sender === 'atendente' ? 'enviado' : 'lido'
+      status: sender === 'atendente' ? 'enviado' : 'lido',
+      companyId: tenantCompanyId,
+      empresaId: tenantCompanyId
     };
 
     const updatedMessages = [...allMessages, newMessage];
@@ -99,16 +115,19 @@ class WhatsAppService {
     const chatIndex = chats.findIndex(c => c.id === chatId);
     if (chatIndex >= 0) {
       const updatedChats = [...chats];
-      updatedChats[chatIndex] = {
+      const mutatedChat: WhatsappChat & { companyId?: string; empresaId?: string } = {
         ...updatedChats[chatIndex],
         lastMessage: text,
         lastMessageTime: timeFormatted,
-        unreadCount: sender === 'cliente' ? (updatedChats[chatIndex].unreadCount + 1) : updatedChats[chatIndex].unreadCount
+        unreadCount: sender === 'cliente' ? (updatedChats[chatIndex].unreadCount + 1) : updatedChats[chatIndex].unreadCount,
+        companyId: (updatedChats[chatIndex] as any).companyId || tenantCompanyId,
+        empresaId: (updatedChats[chatIndex] as any).empresaId || tenantCompanyId
       };
+      updatedChats[chatIndex] = mutatedChat;
       localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(updatedChats));
 
       import('./firebaseDbService').then(({ syncCollectionToFirestore }) => {
-        syncCollectionToFirestore('whatsapp_chats', updatedChats);
+        syncCollectionToFirestore('whatsapp_chats', [mutatedChat]);
       }).catch(err => {
         console.warn('Sync whatsapp chats to firestore skipped:', err);
       });
@@ -134,7 +153,8 @@ class WhatsAppService {
       return existing;
     }
 
-    const newChat: WhatsappChat = {
+    const tenantCompanyId = resolveCurrentTenantId();
+    const newChat: WhatsappChat & { companyId?: string; empresaId?: string } = {
       id: `chat-${Date.now()}`,
       contactName,
       contactPhone: phone || '+55 (11) 99999-0000',
@@ -144,14 +164,16 @@ class WhatsAppService {
       unreadCount: 0,
       status: 'atendimento',
       queue: 'geral',
-      tags: ['Aluno', 'Sistema']
+      tags: ['Aluno', 'Sistema'],
+      companyId: tenantCompanyId,
+      empresaId: tenantCompanyId
     };
 
     const updated = [newChat, ...chats];
     localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(updated));
 
     import('./firebaseDbService').then(({ syncCollectionToFirestore }) => {
-      syncCollectionToFirestore('whatsapp_chats', updated);
+      syncCollectionToFirestore('whatsapp_chats', [newChat]);
     }).catch(err => {
       console.warn('Sync new chat to firestore skipped:', err);
     });

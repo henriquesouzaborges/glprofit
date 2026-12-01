@@ -21,16 +21,31 @@ import {
   Sliders,
   ShieldCheck
 } from 'lucide-react';
-import { Student, WellnessCheckin, PainPoint, BemEstarSubTab } from '../../types';
+import { Student, WellnessCheckin, PainPoint, BemEstarSubTab, SystemUser } from '../../types';
 import { CheckinFormView } from './bem_estar/CheckinFormView';
 import { AnaliseView } from './bem_estar/AnaliseView';
+import { where } from 'firebase/firestore';
+import {
+  auth,
+  deleteDocFromFirestore,
+  saveDocToFirestore,
+  sanitizeForFirestore,
+  subscribeToFirestoreCollection,
+  syncCollectionToFirestore
+} from '../../services/firebaseDbService';
+import { makeSafeDocId, resolveActiveTenantContext } from '../../services/assessmentService';
 
 interface BemEstarTabProps {
   students: Student[];
+  checkins?: WellnessCheckin[];
+  onSaveCheckin?: (checkin: WellnessCheckin) => Promise<void> | void;
+  onDeleteCheckin?: (checkinId: string) => Promise<void> | void;
   activeSubTab?: BemEstarSubTab;
   onSubTabChange?: (subTab: BemEstarSubTab) => void;
   selectedStudentId?: string;
   onSelectStudentId?: (id: string) => void;
+  isStudentMode?: boolean;
+  currentUser?: SystemUser | null;
 }
 
 export const INITIAL_WELLNESS_CHECKINS: WellnessCheckin[] = [];
@@ -97,24 +112,33 @@ export const DEFAULT_ELENCO_GROUPS: ElencoGroup[] = [
 
 export const BemEstarTab: React.FC<BemEstarTabProps> = ({
   students,
+  checkins: propCheckins,
+  onSaveCheckin,
   activeSubTab: propSubTab,
   onSubTabChange,
   selectedStudentId: propStudentId,
-  onSelectStudentId
+  onSelectStudentId,
+  isStudentMode = false,
+  currentUser
 }) => {
   const [internalSubTab, setInternalSubTab] = useState<BemEstarSubTab>(propSubTab || 'checkin');
   const rawSubTab = propSubTab || internalSubTab;
-  // Sanitiza a subaba ativa para evitar que subabas removidas apareçam
-  const currentSubTab: BemEstarSubTab = 
-    (rawSubTab === 'checkin' || rawSubTab === 'analise' || rawSubTab === 'elenco_hooper' || rawSubTab === 'ciclo_menstrual')
+  // Sanitiza a subaba ativa para evitar que subabas restritas apareçam
+  const currentSubTab: BemEstarSubTab = isStudentMode
+    ? (rawSubTab === 'analise' ? 'analise' : 'checkin')
+    : (rawSubTab === 'checkin' || rawSubTab === 'analise' || rawSubTab === 'elenco_hooper' || rawSubTab === 'ciclo_menstrual')
       ? rawSubTab
       : 'checkin';
 
   const [internalStudentId, setInternalStudentId] = useState<string>(propStudentId || students[0]?.id || '');
   const activeStudentId = propStudentId || internalStudentId;
 
-  const [checkins, setCheckins] = useState<WellnessCheckin[]>(INITIAL_WELLNESS_CHECKINS);
+  const [localCheckins, setLocalCheckins] = useState<WellnessCheckin[]>(INITIAL_WELLNESS_CHECKINS);
+  const checkins = propCheckins !== undefined ? propCheckins : localCheckins;
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const tenantContext = useMemo(() => resolveActiveTenantContext(currentUser), [currentUser]);
+  const resolvedCompanyId = tenantContext.companyId || 'matriz-gl-pro-fit';
 
   // =========================================================================
   // ESTADO DE GRUPOS & CATEGORIAS DO ELENCO (MATRIZ DO ELENCO)
@@ -174,19 +198,107 @@ export const BemEstarTab: React.FC<BemEstarTabProps> = ({
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  useEffect(() => {
+    if (!auth?.currentUser || isStudentMode) return;
+    if (!tenantContext.isMaster && !resolvedCompanyId) return;
+    const constraints = !tenantContext.isMaster && resolvedCompanyId
+      ? [where('companyId', '==', resolvedCompanyId)]
+      : undefined;
+    const unsub = subscribeToFirestoreCollection<any>(
+      'elenco_groups',
+      (remote) => {
+        if (!remote || remote.length === 0) return;
+        const scoped = tenantContext.isMaster
+          ? remote
+          : remote.filter(g => !g.companyId || g.companyId === resolvedCompanyId);
+        const mapped: ElencoGroup[] = scoped.map(g => ({
+          id: g.rawId || g.id,
+          name: g.name,
+          category: g.category,
+          color: g.color,
+          description: g.description,
+          studentIds: Array.isArray(g.studentIds) ? g.studentIds : []
+        }));
+        const customIds = new Set(mapped.map(m => m.id));
+        const merged = [
+          ...mapped,
+          ...DEFAULT_ELENCO_GROUPS.filter(def => !customIds.has(def.id))
+        ];
+        setElencoGroups(merged);
+        try {
+          localStorage.setItem('glfit_elenco_groups', JSON.stringify(merged));
+        } catch {}
+      },
+      undefined,
+      undefined,
+      constraints
+    );
+    return () => unsub();
+  }, [isStudentMode, tenantContext.isMaster, resolvedCompanyId]);
+
   const handleSaveNewCheckin = (newCheckin: WellnessCheckin) => {
-    setCheckins(prev => [newCheckin, ...prev]);
-    showToast(`Check-in de ${newCheckin.studentName} salvo com sucesso!`);
+    const matchedStudent = students.find(s => s.id === newCheckin.studentId);
+    const enrichedCheckin: WellnessCheckin = sanitizeForFirestore({
+      ...newCheckin,
+      companyId:
+        (newCheckin as any).companyId ||
+        matchedStudent?.companyId ||
+        matchedStudent?.empresaId ||
+        resolvedCompanyId,
+      empresaId:
+        (newCheckin as any).empresaId ||
+        matchedStudent?.empresaId ||
+        matchedStudent?.companyId ||
+        resolvedCompanyId,
+      ...(matchedStudent?.registeredUserId
+        ? { studentUserId: matchedStudent.registeredUserId }
+        : auth?.currentUser?.uid && isStudentMode
+        ? { studentUserId: auth.currentUser.uid }
+        : {})
+    });
+
+    if (onSaveCheckin) {
+      onSaveCheckin(enrichedCheckin);
+    } else {
+      setLocalCheckins(prev => [enrichedCheckin, ...prev]);
+      if (auth?.currentUser) {
+        saveDocToFirestore('wellness_checkins', enrichedCheckin).catch(() => {});
+      }
+    }
+    showToast(`Check-in de ${enrichedCheckin.studentName} salvo com sucesso!`);
     handleSubTabChange('analise');
   };
 
-  // Salvar grupos no localStorage
-  const saveElencoGroups = (updatedGroups: ElencoGroup[]) => {
+  // Salvar grupos no localStorage e Cloud Firestore
+  const saveElencoGroups = (updatedGroups: ElencoGroup[], targetGroup?: ElencoGroup) => {
     setElencoGroups(updatedGroups);
     try {
       localStorage.setItem('glfit_elenco_groups', JSON.stringify(updatedGroups));
     } catch (e) {
       console.warn('Erro ao salvar grupos no localStorage:', e);
+    }
+    if (auth?.currentUser && !isStudentMode) {
+      if (targetGroup) {
+        const docPayload = sanitizeForFirestore({
+          ...targetGroup,
+          rawId: targetGroup.id,
+          id: makeSafeDocId(resolvedCompanyId, targetGroup.id),
+          companyId: resolvedCompanyId,
+          empresaId: resolvedCompanyId
+        });
+        saveDocToFirestore('elenco_groups', docPayload).catch(() => {});
+      } else if (updatedGroups.length > 0) {
+        const payload = updatedGroups.map(g =>
+          sanitizeForFirestore({
+            ...g,
+            rawId: g.id,
+            id: makeSafeDocId(resolvedCompanyId, g.id),
+            companyId: resolvedCompanyId,
+            empresaId: resolvedCompanyId
+          })
+        );
+        syncCollectionToFirestore('elenco_groups', payload).catch(() => {});
+      }
     }
   };
 
@@ -199,10 +311,10 @@ export const BemEstarTab: React.FC<BemEstarTabProps> = ({
     }
 
     if (editingGroupId) {
-      // Editar
+      let updatedTarget: ElencoGroup | undefined;
       const updated = elencoGroups.map(g => {
         if (g.id === editingGroupId) {
-          return {
+          updatedTarget = {
             ...g,
             name: newGroupName.trim(),
             category: newGroupCategory,
@@ -210,13 +322,13 @@ export const BemEstarTab: React.FC<BemEstarTabProps> = ({
             description: newGroupDescription.trim(),
             studentIds: newGroupSelectedStudentIds
           };
+          return updatedTarget;
         }
         return g;
       });
-      saveElencoGroups(updated);
+      saveElencoGroups(updated, updatedTarget);
       showToast(`Grupo "${newGroupName}" atualizado com sucesso!`);
     } else {
-      // Criar novo
       const newGroup: ElencoGroup = {
         id: `grp-${Date.now()}`,
         name: newGroupName.trim(),
@@ -225,7 +337,7 @@ export const BemEstarTab: React.FC<BemEstarTabProps> = ({
         description: newGroupDescription.trim(),
         studentIds: newGroupSelectedStudentIds
       };
-      saveElencoGroups([...elencoGroups, newGroup]);
+      saveElencoGroups([...elencoGroups, newGroup], newGroup);
       showToast(`Grupo "${newGroupName}" criado com sucesso!`);
     }
 
@@ -238,7 +350,14 @@ export const BemEstarTab: React.FC<BemEstarTabProps> = ({
 
   const handleDeleteGroup = (groupId: string, groupName: string) => {
     const updated = elencoGroups.filter(g => g.id !== groupId);
-    saveElencoGroups(updated);
+    setElencoGroups(updated);
+    try {
+      localStorage.setItem('glfit_elenco_groups', JSON.stringify(updated));
+    } catch {}
+    if (auth?.currentUser && !isStudentMode) {
+      deleteDocFromFirestore('elenco_groups', makeSafeDocId(resolvedCompanyId, groupId)).catch(() => {});
+      deleteDocFromFirestore('elenco_groups', groupId).catch(() => {});
+    }
     if (selectedGroupId === groupId) {
       setSelectedGroupId('todos');
     }
@@ -345,6 +464,7 @@ export const BemEstarTab: React.FC<BemEstarTabProps> = ({
           onSelectStudentId={handleStudentSelect}
           onNavigateToCheckin={() => handleSubTabChange('checkin')}
           onNavigateToPainMap={() => handleSubTabChange('checkin')}
+          currentUser={currentUser}
         />
       )}
 

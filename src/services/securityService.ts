@@ -9,7 +9,7 @@
  * 5. Políticas de privacidade e conformidade com a LGPD (Lei Geral de Proteção de Dados - Lei 13.709/2018)
  */
 
-import { db } from '../lib/firebase';
+import { db, auth } from '../lib/firebase';
 import { collection, addDoc } from 'firebase/firestore';
 
 export interface SecurityAuditLog {
@@ -165,11 +165,11 @@ export const logSecurityEvent = async (params: {
       id: `sec-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       timestamp: new Date().toISOString(),
       eventType: params.eventType,
-      userEmail: params.userEmail,
-      userName: params.userName,
+      userEmail: String(params.userEmail || '').trim().toLowerCase().slice(0, 128),
+      ...(params.userName ? { userName: String(params.userName).trim().slice(0, 128) } : {}),
       provider: params.provider,
-      userAgent: navigator.userAgent,
-      details: params.details,
+      userAgent: typeof navigator !== 'undefined' ? String(navigator.userAgent || '').slice(0, 256) : undefined,
+      details: String(params.details || '').slice(0, 1024),
       status: params.status
     };
 
@@ -179,10 +179,13 @@ export const logSecurityEvent = async (params: {
     const updated = [log, ...existing].slice(0, 100);
     localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(updated));
 
-    // 2. Persistir no Firestore na coleção de auditoria se disponível
-    if (db) {
+    // 2. Persistir no Firestore na coleção de auditoria apenas quando há sessão autenticada
+    if (db && auth?.currentUser) {
       try {
-        await addDoc(collection(db, 'security_audit_logs'), log);
+        const cleanFirestoreLog = Object.fromEntries(
+          Object.entries(log).filter(([k, v]) => v !== undefined && k !== 'password')
+        );
+        await addDoc(collection(db, 'security_audit_logs'), cleanFirestoreLog);
       } catch (err) {
         // Fallback silencioso para garantir performance e operação offline
         console.warn('Registro de auditoria Firestore offline/local:', err);

@@ -63,7 +63,7 @@ export const WhatsAppReminderModal: React.FC<WhatsAppReminderModalProps> = ({
   // Initial config states
   const [enabled, setEnabled] = useState<boolean>(currentConfig?.enabled ?? true);
   const [phone, setPhone] = useState<string>(
-    currentConfig?.phone || student.phone || '(11) 98765-4321'
+    currentConfig?.phone || student.phone || ''
   );
   const [triggerType, setTriggerType] = useState<'on_new_load' | 'weekly_review' | 'pr_only'>(
     currentConfig?.triggerType || 'on_new_load'
@@ -98,7 +98,7 @@ export const WhatsAppReminderModal: React.FC<WhatsAppReminderModalProps> = ({
   // Dynamic WhatsApp message text
   const generateMessageText = () => {
     const studentFirstName = student.name.split(' ')[0];
-    const coachName = 'Prof. Gianluca Marinho';
+    const coachName = 'Professor Responsável';
 
     let text = `${customGreeting}, ${studentFirstName}! 🏋️‍♂️💪\n\n`;
     text += `O seu treinador *${coachName}* acabou de registrar uma atualização no seu *Controle de Carga* no *GL PRO FIT*!\n\n`;
@@ -213,7 +213,7 @@ export const WhatsAppReminderModal: React.FC<WhatsAppReminderModalProps> = ({
                   </span>
                 </div>
                 <div className="text-xs text-slate-500">
-                  Plano: <strong>{student.planName || 'Anual Black VIP'}</strong> • Status: <span className="text-emerald-600 font-semibold">Ativo</span>
+                  Plano: <strong>{student.planName || 'Sem Plano Definido'}</strong> • Status: <span className="text-emerald-600 font-semibold">{student.status || 'Ativo'}</span>
                 </div>
               </div>
             </div>

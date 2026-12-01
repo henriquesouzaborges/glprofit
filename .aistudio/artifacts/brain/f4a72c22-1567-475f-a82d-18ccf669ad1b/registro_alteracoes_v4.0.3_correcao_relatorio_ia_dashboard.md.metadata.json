@@ -1,0 +1,5 @@
+{
+  "summary": "Registro técnico da versão v4.0.3 do GL PRO FIT detalhando a correção do erro de renderização (.map em undefined) em DashboardAiReportCard e a atualização da rota server-side do Gemini (@google/genai ^3.4.0, modelo gemini-4-hydrogen, schema JSON estruturado e tratamento de erro de chave de API).",
+  "updatedAt": "2026-11-18T00:55:33.195745802Z",
+  "userFacing": true
+}

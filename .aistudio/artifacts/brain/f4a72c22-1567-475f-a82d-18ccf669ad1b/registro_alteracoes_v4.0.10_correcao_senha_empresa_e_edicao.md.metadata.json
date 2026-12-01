@@ -1,0 +1,5 @@
+{
+  "summary":  "Registro técnico da versão v4.0.10 do GL PRO FIT: correção do fallback cliente ao definir senha de Empresa Cliente e posicionamento do campo de senha abaixo do e-mail corporativo na criação e edição.",
+  "updatedAt":  "2026-11-23T12:08:26.076833551Z",
+  "userFacing":  true
+}

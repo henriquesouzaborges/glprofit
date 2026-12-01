@@ -104,18 +104,42 @@ export function resolveActiveEmpresaForUser(
     }
 
     const cleanEmail = (user.email || '').trim().toLowerCase();
-    if (cleanEmail && !isMasterAdminUser(user)) {
-      const byEmail = empresas.find(
-        e => (e.email || '').trim().toLowerCase() === cleanEmail
+    if (!isMasterAdminUser(user)) {
+      if (cleanEmail) {
+        const byEmail = empresas.find(
+          e => (e.email || '').trim().toLowerCase() === cleanEmail
+        );
+        if (byEmail) {
+          return {
+            id: byEmail.id,
+            name: byEmail.name,
+            email: byEmail.email,
+            logoUrl: byEmail.logoUrl,
+            isMatrix: false,
+            empresaRecord: byEmail
+          };
+        }
+      }
+
+      const byLinkedStudent = empresas.find(
+        e =>
+          (user.id && e.linkedStudentIds?.includes(user.id)) ||
+          (e.linkedStudents || []).some(
+            ls =>
+              (user.id && ls.userId === user.id) ||
+              (cleanEmail && (ls.email || '').trim().toLowerCase() === cleanEmail)
+          ) ||
+          (user.empresaName &&
+            e.name.trim().toLowerCase() === user.empresaName.trim().toLowerCase())
       );
-      if (byEmail) {
+      if (byLinkedStudent) {
         return {
-          id: byEmail.id,
-          name: byEmail.name,
-          email: byEmail.email,
-          logoUrl: byEmail.logoUrl,
+          id: byLinkedStudent.id,
+          name: byLinkedStudent.name,
+          email: byLinkedStudent.email,
+          logoUrl: byLinkedStudent.logoUrl,
           isMatrix: false,
-          empresaRecord: byEmail
+          empresaRecord: byLinkedStudent
         };
       }
     }
@@ -245,6 +269,70 @@ export async function fetchStudentInviteById(
   return null;
 }
 
+export async function validateStudentRegistrationLink(params: {
+  inviteId?: string;
+  companyId?: string;
+}): Promise<{
+  valid: boolean;
+  companyName?: string;
+  invite?: StudentRegistrationInvite | null;
+}> {
+  const cleanCompanyId = (params.companyId || '').trim();
+  const cleanInviteId = (params.inviteId || '').trim();
+
+  if (!cleanCompanyId || !/^[a-zA-Z0-9_-]{2,128}$/.test(cleanCompanyId)) {
+    return { valid: false };
+  }
+
+  let inviteData: StudentRegistrationInvite | null = null;
+  if (cleanInviteId) {
+    inviteData = await fetchStudentInviteById(cleanInviteId);
+    if (!inviteData) {
+      return { valid: false };
+    }
+    const invCompany = (inviteData.companyId || inviteData.empresaId || '').trim();
+    if (inviteData.status !== 'pendente' || (invCompany && invCompany !== cleanCompanyId)) {
+      return { valid: false };
+    }
+  }
+
+  if (cleanCompanyId !== MATRIX_UNIT_COMPANY_ID) {
+    try {
+      const empSnap = await getDoc(doc(db, 'empresas_clientes', cleanCompanyId));
+      if (empSnap.exists()) {
+        const emp = empSnap.data() as EmpresaCliente;
+        if (emp.status === 'bloqueado') {
+          return { valid: false };
+        }
+        return { valid: true, companyName: emp.name, invite: inviteData };
+      }
+      // Fallback check in local storage when offline/preview
+      const rawEmpresas = typeof localStorage !== 'undefined' ? localStorage.getItem('vbsport_empresas_clientes') : null;
+      if (rawEmpresas) {
+        const list: EmpresaCliente[] = JSON.parse(rawEmpresas);
+        const localEmp = list.find(e => e.id === cleanCompanyId);
+        if (localEmp) {
+          if (localEmp.status === 'bloqueado') return { valid: false };
+          return { valid: true, companyName: localEmp.name, invite: inviteData };
+        }
+      }
+      if (!inviteData) {
+        return { valid: false };
+      }
+    } catch {
+      if (!inviteData) {
+        return { valid: false };
+      }
+    }
+  }
+
+  return {
+    valid: true,
+    companyName: inviteData?.empresaName,
+    invite: inviteData
+  };
+}
+
 export interface LinkStudentRegistrationParams {
   empresaId: string;
   empresaName: string;
@@ -255,6 +343,8 @@ export interface LinkStudentRegistrationParams {
   inviteId?: string;
   invitedByUserId?: string;
   invitedByEmail?: string;
+  firestoreDb?: any;
+  isAuthenticated?: boolean;
 }
 
 export async function recordCompanyStudentLink(
@@ -265,6 +355,8 @@ export async function recordCompanyStudentLink(
   const safeEmpresaId = params.empresaId.replace(/[^a-zA-Z0-9_-]/g, '_');
   const linkId = `lnk-${safeEmpresaId}-${safeUserId}`;
   const nowIso = new Date().toISOString();
+  const targetDb = params.firestoreDb || db;
+  const hasAuth = params.isAuthenticated ?? Boolean(auth?.currentUser);
 
   const linkRecord: CompanyStudentLink = {
     id: linkId,
@@ -344,22 +436,22 @@ export async function recordCompanyStudentLink(
     console.warn('Erro ao atualizar empresa local com aluno vinculado:', err);
   }
 
-  // 4. Persist link and invite completion in Firestore if Firebase Auth session is active
-  if (auth?.currentUser) {
+  // 4. Persist link and invite completion in Firestore if authenticated context is active
+  if (hasAuth) {
     try {
-      await setDoc(doc(db, 'company_student_links', linkRecord.id), {
+      await setDoc(doc(targetDb, 'company_student_links', linkRecord.id), {
         ...linkRecord,
         inviteId: linkRecord.inviteId || null,
         invitedByUserId: linkRecord.invitedByUserId || null,
         invitedByEmail: linkRecord.invitedByEmail || null
       });
     } catch (err) {
-      console.warn('Erro ao gravar company_student_links no Firestore:', err);
+      console.warn('Erro ao gravar company_student_links:', err);
     }
 
     if (params.inviteId) {
       try {
-        await updateDoc(doc(db, 'student_invites', params.inviteId), {
+        await updateDoc(doc(targetDb, 'student_invites', params.inviteId), {
           status: 'concluido',
           registeredUserId: params.userId,
           registeredStudentId: params.studentId,
@@ -367,14 +459,13 @@ export async function recordCompanyStudentLink(
           completedAt: nowIso
         });
       } catch (err) {
-        console.warn('Aviso ao concluir convite no Firestore:', err);
+        console.warn('Aviso ao concluir convite:', err);
       }
     }
 
-    // Attempt updating EmpresaCliente linkedStudents directly if permitted (admin/company owner)
     if (params.empresaId && params.empresaId !== MATRIX_UNIT_COMPANY_ID) {
       try {
-        const empRef = doc(db, 'empresas_clientes', params.empresaId);
+        const empRef = doc(targetDb, 'empresas_clientes', params.empresaId);
         const empSnap = await getDoc(empRef);
         if (empSnap.exists()) {
           const empData = empSnap.data() as EmpresaCliente;
@@ -400,7 +491,6 @@ export async function recordCompanyStudentLink(
           });
         }
       } catch (err) {
-        // Non-fatal: company dashboard reconciles via company_student_links subscription
         console.warn('Vínculo será reconciliado automaticamente pelo perfil da empresa:', err);
       }
     }

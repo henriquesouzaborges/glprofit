@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Receipt, 
   Plus, 
@@ -15,18 +15,25 @@ import {
   Banknote, 
   ArrowRight,
   Sparkles,
-  Calendar
+  Calendar,
+  AlertCircle
 } from 'lucide-react';
-import { Comanda, ComandaItem, Product, Student, PaymentMethod, FinancialTransaction } from '../../types';
+import { Comanda, ComandaItem, Product, Student, PaymentMethod, FinancialTransaction, CompanyPaymentMethod } from '../../types';
 import { formatCurrency } from '../../utils';
 
 interface ComandasTabProps {
   comandas?: Comanda[];
   products?: Product[];
   students?: Student[];
+  paymentMethods?: CompanyPaymentMethod[];
   onOpenComanda: (comanda: Comanda) => void;
   onAddItemToComanda: (comandaId: string, item: ComandaItem) => void;
-  onCloseComanda: (comandaId: string, paymentMethod: PaymentMethod, sendToInvoice?: boolean) => void;
+  onCloseComanda: (
+    comandaId: string,
+    paymentMethod: PaymentMethod,
+    sendToInvoice?: boolean,
+    paymentMethodMeta?: { id?: string; name?: string }
+  ) => void;
   onCompleteSaleTransaction?: (tx: FinancialTransaction) => void;
 }
 
@@ -34,6 +41,7 @@ export const ComandasTab: React.FC<ComandasTabProps> = ({
   comandas = [],
   products = [],
   students = [],
+  paymentMethods = [],
   onOpenComanda,
   onAddItemToComanda,
   onCloseComanda
@@ -57,8 +65,24 @@ export const ComandasTab: React.FC<ComandasTabProps> = ({
   const [selectedProductId, setSelectedProductId] = useState(products?.[0]?.id || '');
   const [selectedProductQty, setSelectedProductQty] = useState('1');
 
-  const [closePaymentMethod, setClosePaymentMethod] = useState<PaymentMethod>('pix');
+  const activePaymentMethods = useMemo(
+    () =>
+      [...paymentMethods]
+        .filter((pm) => pm.ativo !== false)
+        .sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0)),
+    [paymentMethods]
+  );
+
+  const [selectedClosePaymentId, setSelectedClosePaymentId] = useState<string>(activePaymentMethods[0]?.id || '');
   const [closeSendToInvoice, setCloseSendToInvoice] = useState(false);
+
+  useEffect(() => {
+    if (!selectedClosePaymentId || !activePaymentMethods.some((pm) => pm.id === selectedClosePaymentId)) {
+      setSelectedClosePaymentId(activePaymentMethods[0]?.id || '');
+    }
+  }, [activePaymentMethods, selectedClosePaymentId]);
+
+  const selectedCloseMethod = activePaymentMethods.find((pm) => pm.id === selectedClosePaymentId) || activePaymentMethods[0];
 
   const openComandas = comandas.filter(c => c.status === 'aberta');
   const closedComandas = comandas.filter(c => c.status === 'fechada');
@@ -120,12 +144,17 @@ export const ComandasTab: React.FC<ComandasTabProps> = ({
 
   const handleConfirmClose = () => {
     if (!selectedComanda) return;
-    onCloseComanda(selectedComanda.id, closePaymentMethod, closeSendToInvoice);
+    if (!closeSendToInvoice && !selectedCloseMethod) return;
+    const resolvedMethod = (selectedCloseMethod?.tipo || 'pix') as PaymentMethod;
+    const meta = selectedCloseMethod ? { id: selectedCloseMethod.id, name: selectedCloseMethod.nome } : undefined;
+    onCloseComanda(selectedComanda.id, resolvedMethod, closeSendToInvoice, meta);
     setSelectedComanda(prev => prev ? {
       ...prev,
       status: 'fechada',
       closedAt: 'Hoje às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-      paymentMethod: closePaymentMethod
+      paymentMethod: resolvedMethod,
+      paymentMethodId: meta?.id,
+      paymentMethodName: meta?.name
     } : null);
     setShowCloseModal(false);
   };
@@ -554,30 +583,41 @@ export const ComandasTab: React.FC<ComandasTabProps> = ({
 
             <div className="space-y-2 text-xs">
               <label className="block text-slate-700 font-medium">Forma de Pagamento</label>
-              <div className="grid grid-cols-2 gap-2">
-                {[
-                  { id: 'pix' as PaymentMethod, label: 'PIX Instantâneo', icon: QrCode },
-                  { id: 'cartao_credito' as PaymentMethod, label: 'Cartão de Crédito', icon: CreditCard },
-                  { id: 'cartao_debito' as PaymentMethod, label: 'Cartão de Débito', icon: CreditCard },
-                  { id: 'dinheiro' as PaymentMethod, label: 'Dinheiro', icon: Banknote },
-                ].map(item => {
-                  const Icon = item.icon;
-                  const isSelected = closePaymentMethod === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setClosePaymentMethod(item.id)}
-                      className={`p-2.5 rounded-lg border text-left flex items-center gap-2 transition-all ${
-                        isSelected ? 'border-emerald-600 bg-emerald-50 text-emerald-800 font-semibold' : 'border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0 text-slate-500" />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {activePaymentMethods.length === 0 ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 flex items-start gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+                  <span>
+                    Nenhum método de pagamento ativo cadastrado. Cadastre métodos em{' '}
+                    <strong>Configurações &gt; Cadastros da Empresa &gt; Métodos de pagamento</strong>.
+                  </span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {activePaymentMethods.map(item => {
+                    const Icon = item.tipo === 'pix'
+                      ? QrCode
+                      : item.tipo === 'dinheiro'
+                        ? Banknote
+                        : item.tipo === 'boleto'
+                          ? Receipt
+                          : CreditCard;
+                    const isSelected = selectedClosePaymentId === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSelectedClosePaymentId(item.id)}
+                        className={`p-2.5 rounded-lg border text-left flex items-center gap-2 transition-all cursor-pointer ${
+                          isSelected ? 'border-emerald-600 bg-emerald-50 text-emerald-800 font-semibold' : 'border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0 text-slate-500" />
+                        <span className="truncate">{item.nome}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {selectedComanda.studentId && (
                 <label className="flex items-center gap-2 pt-2 cursor-pointer">
@@ -602,8 +642,9 @@ export const ComandasTab: React.FC<ComandasTabProps> = ({
               </button>
               <button
                 type="button"
+                disabled={!closeSendToInvoice && !selectedCloseMethod}
                 onClick={handleConfirmClose}
-                className="px-5 py-2 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 shadow-xs text-xs"
+                className="px-5 py-2 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-xs text-xs cursor-pointer"
               >
                 Confirmar Recebimento
               </button>

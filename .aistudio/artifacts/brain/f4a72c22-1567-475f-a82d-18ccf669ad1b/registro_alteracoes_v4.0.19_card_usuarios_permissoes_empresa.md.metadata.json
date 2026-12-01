@@ -1,0 +1,4 @@
+{
+  "summary": "Registro técnico da versão v4.0.19: criação do card de Usuários, Equipe & Permissões (Professores, Auxiliares, Secretários e demais cargos) nas Configurações da Empresa Cliente com provisionamento real Firebase Auth + Firestore e preservação de permissões por subusuário.",
+  "updatedAt": "2026-11-24T20:36:56.184971171Z"
+}

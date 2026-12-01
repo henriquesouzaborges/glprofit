@@ -1,0 +1,5 @@
+{
+  "summary": "Registro técnico da versão v4.0.7 do GL PRO FIT: eliminação de TypeError ao carregar AlunosTab.tsx, importação direta de abas principais, lazyWithRetry e TabErrorBoundary.",
+  "updatedAt": "2026-11-18T14:08:50.421364010Z",
+  "userFacing": true
+}

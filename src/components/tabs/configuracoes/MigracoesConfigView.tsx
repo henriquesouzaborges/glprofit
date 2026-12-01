@@ -218,9 +218,9 @@ export const MigracoesConfigView: React.FC<MigracoesConfigViewProps> = ({
             cpf: item.cpf || '000.000.000-00',
             birthDate: item.birthDate || '1998-05-20',
             status: item.status || 'ativo',
-            planId: plans?.[0]?.id || 'plan-1',
-            planName: item.planName || plans?.[0]?.name || 'Plano Mensal',
-            planPrice: item.planPrice || plans?.[0]?.price || 120,
+            planId: item.planId || '',
+            planName: item.planName || 'Sem Plano Definido',
+            planPrice: item.planPrice !== undefined ? Number(item.planPrice) || 0 : 0,
             startDate: item.startDate || new Date().toISOString().slice(0, 10),
             endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
             dueDate: item.dueDate || 'Dia 10',
@@ -732,7 +732,7 @@ export const MigracoesConfigView: React.FC<MigracoesConfigViewProps> = ({
                           </div>
                           <div>
                             <span className="text-slate-400 block text-[10px] uppercase font-bold">Plano Sugerido</span>
-                            <span className="font-semibold text-blue-700">{item.planName || 'Mensal'} (R$ {item.planPrice || 120})</span>
+                            <span className="font-semibold text-blue-700">{item.planName || 'Sem Plano Definido'} ({item.planPrice ? `R$ ${item.planPrice}` : 'R$ 0,00'})</span>
                           </div>
                         </div>
                       )}
